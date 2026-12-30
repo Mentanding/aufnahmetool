@@ -78,7 +78,7 @@ def human_size(n):
     return f"{n / 1e6:.0f} MB" if n >= 1e6 else f"{n / 1e3:.0f} KB"
 
 
-def app_icon(recording=False):
+def app_icon(dot="#5aaaff", radius=14):
     pm = QPixmap(64, 64)
     pm.fill(Qt.GlobalColor.transparent)
     p = QPainter(pm)
@@ -86,8 +86,8 @@ def app_icon(recording=False):
     p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(QColor("#1e2129"))
     p.drawRoundedRect(2, 2, 60, 60, 16, 16)
-    p.setBrush(QColor("#ff3b48") if recording else QColor("#5aaaff"))
-    p.drawEllipse(18, 18, 28, 28)
+    p.setBrush(QColor(dot))
+    p.drawEllipse(QPoint(32, 32), radius, radius)
     p.end()
     return QIcon(pm)
 
@@ -150,7 +150,7 @@ def _keep_on_top(widget):
 
 
 class RecordingBadge(QWidget):
-    """Kleine Anzeige in der Ecke. Holt sich viermal pro Sekunde den obersten Platz zurück und fehlt im Video."""
+    """Kleine Anzeige in der Ecke des aufgenommenen Bereichs. Holt sich viermal pro Sekunde den obersten Platz zurück und fehlt im Video."""
 
     def __init__(self):
         super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool | Qt.WindowType.WindowStaysOnTopHint
@@ -161,13 +161,16 @@ class RecordingBadge(QWidget):
         self.warning = ""
         self.timer = QTimer(self, interval=250, timeout=self._refresh)
 
-    def begin(self, screen, corner):
-        self.warning = ""
-        self.resize(150, 34)
-        area = screen.geometry()
+    def place(self, area, corner):
         x = area.left() + 14 if "links" in corner else area.right() - self.width() - 13
         y = area.top() + 14 if "oben" in corner else area.bottom() - self.height() - 13
-        self.move(x, y)
+        if self.pos() != QPoint(x, y):
+            self.move(x, y)
+
+    def begin(self, area, corner):
+        self.warning = ""
+        self.resize(150, 34)
+        self.place(area, corner)
         self.show()
         ctypes.windll.user32.SetWindowDisplayAffinity(wintypes.HWND(int(self.winId())), 0x11)
         self.timer.start()
@@ -939,6 +942,10 @@ class MainWindow(QWidget):
         corner = _combo([(c.capitalize(), c) for c in CORNERS], self.settings["corner"])
         corner.activated.connect(lambda _: self._set("corner", corner.currentData()))
         add("Aufnahme-Anzeige", corner)
+        beep = QCheckBox("Kurzer Ton bei Start und Ende (nicht im Video)", checked=self.settings["beep"])
+        beep.toggled.connect(lambda on: self._set("beep", on))
+        grid.addWidget(beep, row, 0, 1, 2)
+        row += 1
         place = _combo([(c.title(), c) for c in TOAST_PLACES], self.settings["toast_place"])
         place.activated.connect(lambda _: (self._set("toast_place", place.currentData()), self.toast_preview.emit()))
         add("Meldungen", place)

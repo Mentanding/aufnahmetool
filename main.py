@@ -1,15 +1,20 @@
 """Aufnahmetool: Bildschirm aufnehmen, Screenshots machen, Videos verkleinern, Shorts erstellen, auf YouTube hochladen."""
 import ctypes
 import ctypes.wintypes
+import io
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import wave
+import winsound
 from pathlib import Path
 
 ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Aufnahmetool")
 
-from PySide6.QtCore import QObject, QTimer, QUrl
+import numpy as np
+from PySide6.QtCore import QObject, QRect, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QImage
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
@@ -36,7 +41,32 @@ def first_frame(path):
         return QImage(str(out))
 
 
+def _chime(*notes):
+    """Kurzer, weicher Klang aus zwei Tönen als WAV."""
+    t = np.arange(int(48000 * 0.075)) / 48000
+    fade = np.minimum(1, np.minimum(t / 0.006, (t[-1] - t) / 0.05))
+    pcm = (np.concatenate([np.sin(2 * np.pi * f * t) * fade for f in notes]) * 6500).astype("<i2").tobytes()
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setparams((1, 2, 48000, 0, "NONE", ""))
+        w.writeframes(pcm)
+    return out.getvalue()
+
+
+CHIME_START, CHIME_STOP = _chime(660, 990), _chime(990, 660)
+
+
+def play(sound):
+    """Spielt den Klang ab und kehrt erst danach zurück."""
+    try:
+        winsound.PlaySound(sound, winsound.SND_MEMORY | winsound.SND_NODEFAULT)
+    except RuntimeError:  # kein Tonausgang
+        pass
+
+
 class App(QObject):
+    chimed = Signal(object)  # Startton ist verklungen, jetzt dieses Fenster aufnehmen
+
     def __init__(self):
         super().__init__()
         self.settings = store.load()
@@ -46,6 +76,8 @@ class App(QObject):
         self.badge = ui.RecordingBadge()
         self.snipper = SnipOverlay(self.keys, self.settings)
         self.recorder = None
+        self.shown_icon = None
+        self.starting = False
         self.saving = False
         self.quitting = False
         self.active = None      # zuletzt aktives fremdes Fenster
@@ -54,6 +86,7 @@ class App(QObject):
         self.dialogs = set()    # offene Dialoge
 
         self.keys.triggered.connect(self._hotkey)
+        self.chimed.connect(self._start)
         self.snipper.done.connect(self._snipped)
         w = self.window
         w.record_clicked.connect(lambda: self.toggle(self.active))
@@ -64,7 +97,9 @@ class App(QObject):
         w.toast_preview.connect(self._toast_preview)
         w.quit_requested.connect(self.quit)
 
-        self.tray = QSystemTrayIcon(ui.app_icon(), toolTip=NAME)
+        # normal, dazu zwei zum Blinken während der Aufnahme
+        self.icons = [ui.app_icon(), ui.app_icon("#ff2d3c", 26), ui.app_icon("#5c1a20", 26)]
+        self.tray = QSystemTrayIcon(self.icons[0], toolTip=NAME)
         menu = QMenu()
         menu.addAction("Öffnen", self.show_window)
         self.tray_record = menu.addAction("Aufnahme starten", lambda: self.toggle(self.active))
@@ -144,11 +179,18 @@ class App(QObject):
     # --- Aufnahme
 
     def toggle(self, window):
-        if self.saving:
+        if self.saving or self.starting:
             return
         if self.recorder:
             self.stop()
-            return
+        elif self.settings["beep"]:  # erst der Ton, dann die Aufnahme: So ist er nicht im Video
+            self.starting = True
+            threading.Thread(target=lambda: (play(CHIME_START), self.chimed.emit(window)), daemon=True).start()
+        else:
+            self._start(window)
+
+    def _start(self, window):
+        self.starting = False
         s = self.settings
         if window and not ctypes.windll.user32.IsWindow(ctypes.wintypes.HWND(window.hwnd)):
             window = None
@@ -158,11 +200,22 @@ class App(QObject):
         except OSError as e:
             self._error("Aufnahme starten", str(e))
             return
-        self.badge.begin(QGuiApplication.primaryScreen() if not window else self._screen_of(window.hwnd), s["corner"])
-        self.tray.setIcon(ui.app_icon(True))
+        self.badge.begin(self._badge_area(), s["corner"])
         self.tray_record.setText("Aufnahme stoppen")
         self.timer.setInterval(50)  # Größenwechsel wie F11 schnell bemerken
         self._tick()
+
+    def _badge_area(self):
+        """Wo die Anzeige hingehört: ins aufgenommene Fenster, sonst (minimiert, winzig, ganzer Bildschirm) auf den Bildschirm."""
+        target = self.recorder.target
+        if not target:
+            return QGuiApplication.primaryScreen().geometry()
+        screen = self._screen_of(target.hwnd)
+        g, dpr = screen.geometry(), screen.devicePixelRatio()
+        l, t, r, b = capture._client_rect(target.hwnd)
+        area = QRect(round(g.left() + (l - g.left()) / dpr), round(g.top() + (t - g.top()) / dpr),
+                     round((r - l) / dpr), round((b - t) / dpr)).intersected(g)
+        return area if area.width() >= 200 and area.height() >= 80 else g
 
     @staticmethod
     def _screen_of(hwnd):
@@ -175,14 +228,16 @@ class App(QObject):
 
     def stop(self):
         recorder, self.recorder, self.saving = self.recorder, None, True
+        beep = self.settings["beep"]
         self.badge.end()
-        self.tray.setIcon(ui.app_icon())
+        self.shown_icon = None
+        self.tray.setIcon(self.icons[0])
         self.tray_record.setText("Aufnahme starten")
         self.timer.setInterval(200)
 
         def work(job):
             job.progress(0.2, "wird gespeichert")
-            recorder.stop()
+            recorder.stop(lambda: beep and threading.Thread(target=play, args=(CHIME_STOP,)).start())
             job.progress(0.5, "wird gespeichert")
             return capture.finish(recorder.tmp, lambda share: job.progress(0.3 + 0.6 * share, "wird gespeichert"))
 
@@ -214,6 +269,11 @@ class App(QObject):
             if not self.recorder.tick():
                 self.stop()  # aufgenommenes Fenster wurde geschlossen
                 return
+            self.badge.place(self._badge_area(), self.settings["corner"])  # wandert mit dem Fenster mit
+            icon = self.icons[1 + int(seconds / 0.6) % 2]
+            if icon is not self.shown_icon:
+                self.shown_icon = icon
+                self.tray.setIcon(icon)
         else:
             self.active = capture.foreground_window() or self.active
         if self.window.isVisible():

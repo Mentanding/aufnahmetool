@@ -478,8 +478,8 @@ class Recorder:
             self._start_segment()
         return True
 
-    def stop(self):
-        """Beendet Bild und Ton. Danach finish(self.tmp) aufrufen."""
+    def stop(self, on_silent=lambda: None):
+        """Beendet Bild und Ton. Danach finish(self.tmp) aufrufen. on_silent: sobald kein Ton mehr aufgenommen wird."""
         current = self.segments[-1]
         # Bei stehendem Bild liefert Windows keine neuen Bilder. Ein letztes Einzelbild hält das Video so lang wie den Ton.
         if current.poll() is None and self._window_alive() and time.time() - self._growth[1] > 0.4:
@@ -490,6 +490,7 @@ class Recorder:
         for proc in self.segments:
             self._quit(proc)
         self.audio.stop()
+        on_silent()
         self._stopping.set()
         if self._watcher.is_alive():
             self._watcher.join(3)

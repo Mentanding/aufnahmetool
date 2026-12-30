@@ -28,7 +28,7 @@ def load():
     pictures = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.PicturesLocation)
     data = {
         "source": "fenster", "chrome": "bild", "fps": 60,
-        "sound": True, "mic_on": True, "mic": "auto",
+        "sound": True, "mic_on": True, "beep": True, "mic": "auto",
         "corner": "oben rechts", "toast_place": "unten mitte", "toast_seconds": 15, "tray_hint": True,
         "video_dir": _shadowplay_folder(), "picture_dir": str(Path(pictures) / "Aufnahmetool"),
         # je Funktion bis zu zwei Shortcuts
