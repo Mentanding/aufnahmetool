@@ -1,0 +1,54 @@
+"""Einstellungen als JSON unter %APPDATA%\\Aufnahmetool."""
+import json
+import os
+import winreg
+from pathlib import Path
+
+from PySide6.QtCore import QStandardPaths
+
+from hotkeys import CTRL
+
+FOLDER = Path(os.environ["APPDATA"]) / "Aufnahmetool"
+FILE = FOLDER / "einstellungen.json"
+
+
+def _shadowplay_folder():
+    """Der Ordner, in den ShadowPlay gerade speichert; sonst Videos\\NVIDIA."""
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\NVIDIA Corporation\Global\ShadowPlay\NVSPCAPS") as key:
+            path = winreg.QueryValueEx(key, "DefaultPathW")[0].decode("utf-16-le").rstrip("\0")
+        if Path(path).is_dir():
+            return path
+    except (OSError, UnicodeDecodeError, AttributeError):
+        pass
+    return str(Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.MoviesLocation)) / "NVIDIA")
+
+
+def load():
+    pictures = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.PicturesLocation)
+    data = {
+        "source": "fenster", "chrome": "bild", "fps": 60,
+        "sound": True, "mic_on": True, "mic": "auto",
+        "corner": "oben rechts", "toast_place": "unten mitte", "toast_seconds": 15, "tray_hint": True,
+        "video_dir": _shadowplay_folder(), "picture_dir": str(Path(pictures) / "Aufnahmetool"),
+        # je Funktion bis zu zwei Shortcuts
+        "key_record": [[CTRL, 0x78], None], "key_sound": [[CTRL, 0x79], None], "key_mic": [[CTRL, 0x7A], None], "key_snip": [None, None],
+        "replace_snipping": True, "snip_mode": 0, "snip_level": 0,
+        "privacy": "private", "category": "Gaming",
+    }
+    try:
+        saved = json.loads(FILE.read_text("utf-8"))
+        data.update({k: v for k, v in saved.items() if k in data})
+    except (OSError, ValueError):
+        pass
+    for key in ("key_record", "key_sound", "key_mic", "key_snip"):
+        if not data[key] or isinstance(data[key][0], int):  # früher gab es nur einen Shortcut je Funktion
+            data[key] = [data[key], None]
+    return data
+
+
+def save(data):
+    FOLDER.mkdir(parents=True, exist_ok=True)
+    tmp = FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), "utf-8")
+    tmp.replace(FILE)

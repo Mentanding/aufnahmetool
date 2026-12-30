@@ -1,0 +1,147 @@
+"""Shortcuts, die überall gelten, auch in Spielen.
+
+Ein Tastatur-Haken in einem eigenen Thread fängt die Tasten ab, bevor Windows sie auswertet. Nur so lässt sich
+Win+Shift+S übernehmen, ohne in Windows etwas umzustellen. Läuft vorne ein Programm mit Administratorrechten,
+sieht der Haken nichts; dann greift die zusätzliche normale Anmeldung der Shortcuts bei Windows.
+"""
+import ctypes
+import threading
+import time
+from ctypes import wintypes
+
+from PySide6.QtCore import QObject, Qt, Signal
+
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+kernel32 = ctypes.windll.kernel32
+LRESULT = ctypes.c_ssize_t
+HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+user32.SetWindowsHookExW.argtypes = [ctypes.c_int, HOOKPROC, wintypes.HINSTANCE, wintypes.DWORD]
+user32.SetWindowsHookExW.restype = wintypes.HHOOK
+user32.CallNextHookEx.argtypes = [wintypes.HHOOK, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM]
+user32.CallNextHookEx.restype = LRESULT
+user32.UnhookWindowsHookEx.argtypes = [wintypes.HHOOK]
+kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+
+ALT, CTRL, SHIFT, WIN = 1, 2, 4, 8
+MOD_NAMES = [(CTRL, "Strg"), (ALT, "Alt"), (SHIFT, "Shift"), (WIN, "Win")]
+MOD_KEYS = {0x10, 0x11, 0x12, 0x5B, 0x5C, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5}
+ESC, PRINT, BACKSPACE = 0x1B, 0x2C, 0x08
+KEY_NAMES = {0x08: "Rück", 0x09: "Tab", 0x0D: "Enter", 0x13: "Pause", 0x20: "Leertaste", 0x21: "Bild auf", 0x22: "Bild ab",
+             0x23: "Ende", 0x24: "Pos1", 0x25: "Links", 0x26: "Hoch", 0x27: "Rechts", 0x28: "Runter", PRINT: "Druck",
+             0x2D: "Einfg", 0x2E: "Entf", 0x6A: "Num *", 0x6B: "Num +", 0x6D: "Num -", 0x6E: "Num ,", 0x6F: "Num /",
+             **{0x60 + i: f"Num {i}" for i in range(10)}, **{0x70 + i: f"F{i + 1}" for i in range(24)}}
+PICK_KEYS = {0x31: 1, 0x32: 2, 0x33: 3, 0x61: 1, 0x62: 2, 0x63: 3, ESC: 0}
+
+
+def label(combo):
+    if not combo:
+        return "keiner"
+    mods, vk = combo
+    name = KEY_NAMES.get(vk) or chr(user32.MapVirtualKeyW(vk, 2) & 0x7FFF or 63)
+    return "+".join([n for m, n in MOD_NAMES if mods & m] + [name])
+
+
+def labels(combos):
+    return " / ".join(label(c) for c in combos if c) or "keiner"
+
+
+class _KBD(ctypes.Structure):
+    _fields_ = [("vk", wintypes.DWORD), ("scan", wintypes.DWORD), ("flags", wintypes.DWORD), ("time", wintypes.DWORD),
+                ("extra", ctypes.c_size_t)]
+
+
+def _pressed(vk):
+    return bool(user32.GetAsyncKeyState(vk) & 0x8000)
+
+
+def _mods():
+    return ((ALT if _pressed(0x12) else 0) | (CTRL if _pressed(0x11) else 0) | (SHIFT if _pressed(0x10) else 0)
+            | (WIN if _pressed(0x5B) or _pressed(0x5C) else 0))
+
+
+class Hotkeys(QObject):
+    triggered = Signal(str)   # Name des Shortcuts
+    picked = Signal(int)      # 1, 2, 3 oder 0 (Esc), nur solange picking True ist
+    recorded = Signal(object)  # (mods, vk) beim Festlegen eines neuen Shortcuts, None bei Esc
+
+    def __init__(self):
+        super().__init__()
+        self.picking = False
+        self.recording = False
+        self._bindings = []   # [(name, mods, vk)]
+        self._held = {}
+        self._ready = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+        self._ready.wait(5)
+
+    def set_bindings(self, bindings):
+        """bindings: Liste (name, (mods, vk))."""
+        self._bindings = [(name, *combo) for name, combo in bindings if combo]
+        user32.PostThreadMessageW(self._tid, 0x8001, 0, 0)
+
+    def close(self):
+        user32.PostThreadMessageW(self._tid, 0x0012, 0, 0)
+        self._thread.join(2)
+
+    def _on_key(self, code, wparam, lparam):
+        if code == 0:
+            vk = ctypes.cast(lparam, ctypes.POINTER(_KBD)).contents.vk
+            if wparam in (0x100, 0x104):
+                if self._down(vk):
+                    return 1
+            elif self._held.pop(vk, None):
+                return 1
+        return user32.CallNextHookEx(None, code, wparam, lparam)
+
+    def _down(self, vk):
+        """True, wenn die Taste uns gehört und Windows sie nicht sehen soll."""
+        now = time.monotonic()
+        if now - self._held.get(vk, -9) < 1.0:  # Wiederholung beim Gedrückthalten
+            self._held[vk] = now
+            return True
+        if vk in MOD_KEYS:
+            return False
+        mods = _mods()
+        if self.recording:
+            self.recording = False
+            self.recorded.emit(None if vk == ESC and not mods else (mods, vk))
+        elif self.picking and vk in PICK_KEYS:
+            self.picked.emit(PICK_KEYS[vk])
+        else:
+            name = next((n for n, m, v in self._bindings if v == vk and m == mods), None)
+            if name is None:
+                return False
+            self.triggered.emit(name)
+        self._held[vk] = now
+        if mods & (WIN | ALT):  # sonst öffnet das Loslassen von Win das Startmenü
+            user32.keybd_event(0xE8, 0, 0, 0)
+            user32.keybd_event(0xE8, 0, 2, 0)
+        return True
+
+    def _run(self):
+        self._tid = kernel32.GetCurrentThreadId()
+        proc = HOOKPROC(self._on_key)
+        module = kernel32.GetModuleHandleW(None)
+        hook = None
+        registered = []
+        msg = wintypes.MSG()
+        user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 0)
+        user32.SetTimer(None, 0, 60_000, None)  # Windows entfernt Haken nach Aussetzern still, deshalb auffrischen
+        user32.PostThreadMessageW(self._tid, 0x8001, 0, 0)
+        self._ready.set()
+        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            if msg.message in (0x8001, 0x0113):
+                if hook:
+                    user32.UnhookWindowsHookEx(hook)
+                hook = user32.SetWindowsHookExW(13, proc, module, 0)
+            if msg.message == 0x8001:
+                for i in range(len(registered)):
+                    user32.UnregisterHotKey(None, i + 1)
+                registered = list(self._bindings)
+                for i, (_, mods, vk) in enumerate(registered):
+                    user32.RegisterHotKey(None, i + 1, mods | 0x4000, vk)  # belegt ist kein Problem, der Haken reicht
+            elif msg.message == 0x0312 and msg.wParam - 1 < len(registered):
+                self.triggered.emit(registered[msg.wParam - 1][0])
+        if hook:
+            user32.UnhookWindowsHookEx(hook)
