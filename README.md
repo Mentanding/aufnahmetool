@@ -77,7 +77,7 @@ Klappt eine seitliche Tableiste über die Seite aus, obwohl Tabs abgewählt sind
 
 **F11 und Größenänderungen.** Die Aufnahme läuft weiter. Das Video bekommt die größte vorgekommene Auflösung.
 
-**Anzeige.** Während der Aufnahme zeigt eine kleine Einblendung Laufzeit, Ton und Mikro. Sie bleibt im Vordergrund, lässt Klicks durch und ist im Video nicht zu sehen.
+**Anzeige.** Während der Aufnahme zeigt eine kleine Einblendung Laufzeit, Ton und Mikro. Sie sitzt in der Ecke des aufgenommenen Fensters, bleibt im Vordergrund, lässt Klicks durch und ist im Video nicht zu sehen. Das Symbol neben der Uhr blinkt rot, und Start und Ende meldet ein kurzer Ton, der nicht mit aufgenommen wird.
 
 <img src="docs/bilder/anzeige.png" width="150" alt="Anzeige während der Aufnahme">
 
@@ -157,7 +157,7 @@ Die JSON-Datei ist wie ein Schlüssel: nicht weitergeben und nicht hochladen.
 ## Einstellungen
 
 - Shortcuts, und ob das Snipping-Tool von Windows ersetzt wird
-- Ecke für die Aufnahme-Anzeige
+- Ecke für die Aufnahme-Anzeige, Ton bei Start und Ende
 - Platz und Dauer der Meldungen, auf Wunsch bis man sie schließt
 - Speicherorte für Videos und Screenshots
 - YouTube an- und abmelden
@@ -201,3 +201,7 @@ Schließt du das Fenster, läuft das Programm neben der Uhr weiter, sonst gäbe 
 - Nutzt die NVIDIA-App denselben Shortcut, muss er in einem der beiden Programme geändert werden.
 - Die Oberfläche gibt es nur auf Deutsch.
 - Die Bereiche von Chrome hängen von dessen Aufbau ab. Nach einem großen Chrome-Update kann eine Anpassung nötig sein.
+
+## Lizenz
+
+[MIT](LICENSE): Du darfst das Programm frei benutzen, verändern und weitergeben, solange der Lizenztext mit dem Namen dabei bleibt. Ohne Gewähr. ffmpeg, Qt und die anderen verwendeten Bibliotheken haben eigene Lizenzen.
