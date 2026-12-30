@@ -11,6 +11,7 @@ import time
 from ctypes import byref, wintypes
 from dataclasses import dataclass
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 
 import comtypes
@@ -218,11 +219,29 @@ def chrome_regions(hwnd, mode):
 
 # ---------------------------------------------------------------- Aufnahme
 
-def _encoder(width, fps, gop):
-    """Gleiche Einstellungen für Aufnahme und Ausbesserung, damit sich alles ohne Neukodierung aneinanderhängen lässt."""
-    return ["-c:v", "hevc_nvenc" if width > 4096 else "h264_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", "19", "-b:v", "0",
+@lru_cache(1)
+def small_works():
+    """Ob die Grafikkarte AV1 aufnehmen kann (ab der RTX-40-Reihe)."""
+    return not subprocess.run([tool("ffmpeg"), "-v", "error", "-f", "lavfi", "-i", "color=s=256x256:d=0.1", "-c:v", "av1_nvenc", "-f", "null", "-"],
+                              capture_output=True, creationflags=NO_WINDOW).returncode
+
+
+def _encoder(width, fps, gop, small):
+    """Gleiche Einstellungen für Aufnahme und Ausbesserung, damit sich alles ohne Neukodierung aneinanderhängen lässt.
+
+    small: AV1. Gemessen an einem Spiel in 3440x1440 gut 40 % kleiner als H.264, dabei sogar schneller (VMAF 96).
+    """
+    if small:  # ohne maxrate deckelt der Treiber bei 60 Mbit/s
+        codec = ["-c:v", "av1_nvenc", "-preset", "p3", "-cq", "34", "-maxrate", "400M", "-bufsize", "400M"]
+    else:
+        codec = ["-c:v", "hevc_nvenc" if width > 4096 else "h264_nvenc", "-preset", "p4", "-cq", "19"]
+    return [*codec, "-rc", "vbr", "-b:v", "0",
             "-bf", "0", "-delay", "0", "-g", str(gop), "-enc_time_base", "1:90000",
             "-bsf:v", "dump_extra=freq=keyframe"]  # Bildformat bei jedem Schlüsselbild mitschreiben
+
+
+MIX = "amix=inputs=2:normalize=0:duration=longest,alimiter=limit=0.95:level=0"  # Computer-Ton und Mikro zusammen
+SOUNDS = ["Computer-Ton", "Mikrofon"]
 
 
 COLORS = "setparams=range=tv:colorspace=bt470bg:color_primaries=bt709:color_trc=bt709"
@@ -235,15 +254,16 @@ class Recorder:
     Abschnitt in voller Auflösung. finish() fügt die Abschnitte zusammen.
     """
 
-    def __init__(self, target, chrome_mode, fps, out_dir, mic, sys_muted, mic_muted):
-        """target: Window oder None (ganzer Bildschirm). fps: Zahl oder 0 (unbegrenzt)."""
+    def __init__(self, target, chrome_mode, fps, out_dir, mic, sys_muted, mic_muted, small=True):
+        """target: Window oder None (ganzer Bildschirm). fps: Zahl oder 0 (unbegrenzt). small: kleine Dateien (AV1)."""
         self.target = target
         self.mode = chrome_mode if target and target.is_chrome else "alles"
         self.fps = fps
         self.monitor = monitor_of(target.hwnd if target else user32.GetForegroundWindow())
         self.max_fps = max(60, round(refresh_rate(self.monitor) * 1.5))
-        # In Chrome eng gesetzte Schlüsselbilder: Aufgeklappte Tabs lassen sich so gezielt ausbessern.
-        self.gop = (fps or 60) if self.mode != "alles" else (fps or 120) * 2
+        self.small = small and small_works()
+        # Jede Sekunde ein Schlüsselbild: So springt der Player schnell, und aufgeklappte Tabs lassen sich gezielt ausbessern.
+        self.gop = fps or (60 if self.mode != "alles" else 120)
         app = target.app if target else "Desktop"
         now = datetime.now()
         folder = Path(out_dir) / app
@@ -258,7 +278,7 @@ class Recorder:
         # audio_start: Anfang der Tonspuren als Uhrzeit, passend zu den Zeitstempeln im Bild.
         # covers: Zeiten, in denen aufgeklappte Tabs über der Seite lagen. cuts: letzter sauberer Moment eines Abschnitts.
         self.info = {"out": str(self.out), "audio_start": time.time() - (time.perf_counter() - self.audio.t0),
-                     "fps": fps, "gop": self.gop, "covers": [], "cuts": {}}
+                     "fps": fps, "gop": self.gop, "small": self.small, "covers": [], "cuts": {}}
         self._growth = (0, time.time())
         self._new_layout = (None, 0.0)
         self._clean = time.time()
@@ -387,7 +407,7 @@ class Recorder:
     def _start_segment(self, single=False):
         path = self.tmp / f"bild{len(self.segments) + len(self.old):04d}.nut"
         cmd = [tool("ffmpeg"), "-hide_banner", "-loglevel", "warning", "-y", "-filter_complex", self._filter(single),
-               "-copyts", *_encoder(_width(self), self.fps, self.gop)]
+               "-copyts", *_encoder(_width(self), self.fps, self.gop, self.small)]
         if single or not self.fps:
             cmd += ["-fps_mode", "passthrough"]
         cmd += ["-flush_packets", "1", "-f", "nut", str(path)]
@@ -585,7 +605,7 @@ def _render(source, out, start, end, covers, own, size, info, parts):
         graph += (f"hwupload_cuda,scale_cuda={w}:{h}:interp_algo=lanczos:force_original_aspect_ratio=decrease:force_divisible_by=2,"
                   f"pad_cuda={w}:{h}:-1:-1,")
     graph += f"setsar=1,{COLORS}[out]"
-    _ffmpeg(*seek(source, start), *inputs, "-filter_complex", graph, "-map", "[out]", *_encoder(w, info["fps"], info["gop"]),
+    _ffmpeg(*seek(source, start), *inputs, "-filter_complex", graph, "-map", "[out]", *_encoder(w, info["fps"], info["gop"], info.get("small", False)),
             "-fps_mode", "passthrough", "-f", "nut", out)
 
 
@@ -655,14 +675,18 @@ def finish(tmp, progress=lambda share: None):
     if "end" in info:
         length = min(length, info["end"] - parts[0][0])
     cmd = ["-f", "concat", "-safe", "0", "-i", tmp / "liste.txt"]
-    tracks = [("ton.pcm", "Computer-Ton")]
+    tracks = [("ton.pcm", SOUNDS[0])]
     if info.get("mic", True):  # nach einem Absturz unbekannt: Mikro lieber behalten
-        tracks.append(("mikro.pcm", "Mikrofon"))
+        tracks.append(("mikro.pcm", SOUNDS[1]))
     for name, _ in tracks:
         cmd += ["-ss", f"{skip:.6f}", "-f", "s16le", "-ar", RATE, "-ac", "2", "-i", tmp / name]
     cmd += ["-map", "0:v"]
-    for i, (_, label) in enumerate(tracks):
-        cmd += ["-map", f"{i + 1}:a", f"-metadata:s:a:{i}", f"title={label}", f"-metadata:s:a:{i}", f"handler_name={label}"]
+    sounds = [(f"{i + 1}:a", label) for i, (_, label) in enumerate(tracks)]
+    if len(tracks) > 1:  # Player spielen nur die erste Spur, dort muss also alles zu hören sein. Die einzelnen folgen danach.
+        cmd += ["-filter_complex", f"[1:a][2:a]{MIX}[alles]"]
+        sounds.insert(0, ("[alles]", "Alles zusammen"))
+    for i, (source, label) in enumerate(sounds):
+        cmd += ["-map", source, f"-metadata:s:a:{i}", f"title={label}", f"-metadata:s:a:{i}", f"handler_name={label}"]
     out = Path(info["out"])
     _ffmpeg(*cmd, "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-video_track_timescale", "90000", "-t", f"{length:.6f}", out)
     (tmp / "info.json").unlink()  # ab hier gilt die Aufnahme als fertig, auch wenn Reste noch gesperrt sind

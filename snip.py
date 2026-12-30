@@ -5,7 +5,7 @@ from ctypes import byref, wintypes
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QBuffer, QIODevice, QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QBuffer, QIODevice, QPoint, QPointF, QRect, QRectF, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QCursor, QFont, QGuiApplication, QImage, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
@@ -160,6 +160,8 @@ class SnipOverlay(QWidget):
         self.keys, self.settings = keys, settings
         keys.picked.connect(self._pick)
         self.active = False
+        self.moving = QVariantAnimation(self, startValue=0.0, endValue=1.0, duration=180)
+        self.moving.valueChanged.connect(lambda _: self.update())
 
     def start(self):
         if self.active:
@@ -173,6 +175,9 @@ class SnipOverlay(QWidget):
         self.monitor_screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
         self.mode, self.level, self.drag, self.hover = 0, self.settings["snip_level"], None, None
         self.regions = {}
+        self.over = self.pressed = None  # Knopf unter der Maus; gedrückter Knopf samt Stelle
+        self.old_spot = self.spot = "oben"
+        self.moving.stop()
         self._grab()
         self.active = self.keys.picking = True
         self.setGeometry(self.monitor_screen.geometry())
@@ -239,7 +244,7 @@ class SnipOverlay(QWidget):
 
     def _hover(self, p):
         x, y = self._to_screen(p)
-        hit = next((w for w in self.windows if w[1][0] <= x < w[1][2] and w[1][1] <= y < w[1][3]), None)
+        hit = None if self._button_at(p) is not None else next((w for w in self.windows if w[1][0] <= x < w[1][2] and w[1][1] <= y < w[1][3]), None)
         if hit != self.hover:
             self.hover = hit
             self.update()
@@ -268,10 +273,19 @@ class SnipOverlay(QWidget):
         return self.regions[hwnd, level]
 
     def mouseMoveEvent(self, e):
+        if self.pressed and (e.position() - self.pressed[1]).manhattanLength() > 8:  # kein Klick, sondern ein Rechteck
+            self.drag, self.pressed = [self.pressed[1], e.position()], None
+        over = None if self.drag else self._button_at(e.position())
+        if over != self.over:
+            self.over = over
+            shapes = {0: Qt.CursorShape.ArrowCursor, 2: Qt.CursorShape.CrossCursor}
+            self.setCursor(Qt.CursorShape.PointingHandCursor if over is not None else shapes.get(self.mode, Qt.CursorShape.PointingHandCursor))
+            self.update()
         if self.mode == 3:
             self._hover(e.position())
         elif self.drag:
             self.drag[1] = e.position()
+            self._dodge()
             self.update()
 
     def wheelEvent(self, e):
@@ -283,8 +297,10 @@ class SnipOverlay(QWidget):
         if e.button() == Qt.MouseButton.RightButton:
             self._close()
         elif e.button() == Qt.MouseButton.LeftButton:
-            choice = next((i for i, r in enumerate(self._buttons()) if r.contains(e.position())), None)
-            if choice is not None:
+            choice = self._button_at(e.position())
+            if choice is not None and self.mode == 2:
+                self.pressed = choice, e.position()  # erst beim Loslassen klar: Klick oder Rechteck
+            elif choice is not None:
                 self._pick(choice + 1)
             elif self.mode == 2:
                 self.drag = [e.position(), e.position()]
@@ -292,11 +308,16 @@ class SnipOverlay(QWidget):
                 self._shoot_window()
 
     def mouseReleaseEvent(self, e):
-        if self.mode == 2 and self.drag and e.button() == Qt.MouseButton.LeftButton:
+        if self.pressed and e.button() == Qt.MouseButton.LeftButton:
+            choice, self.pressed = self.pressed[0], None
+            self._pick(choice + 1)
+        elif self.mode == 2 and self.drag and e.button() == Qt.MouseButton.LeftButton:
             r = self._selection()
             self.drag = None
             if r.width() >= 4 and r.height() >= 4:
                 self._finish(self.shot.copy(r), "Ausschnitt")
+            else:
+                self._move_bar("oben")
             self.update()
 
     def _selection(self):
@@ -321,10 +342,35 @@ class SnipOverlay(QWidget):
 
     # --- Anzeige
 
+    def _bar(self, spot):
+        """Platz der Auswahl samt Hinweis, oben oder unten in der Mitte."""
+        return QRectF((self.width() - 366) / 2, 18 if spot == "oben" else self.height() - 84, 366, 66)
+
+    def _shown_spot(self):
+        """Wo die Auswahl gerade zu sehen ist und wie deutlich: Sie blendet am alten Platz aus und am neuen ein."""
+        share = self.moving.currentValue() if self.moving.state() == QVariantAnimation.State.Running else 1.0
+        spot = self.old_spot if share < 0.5 else self.spot
+        return spot, 0.0 if spot is None else abs(2 * share - 1)
+
+    def _move_bar(self, spot):
+        if spot != self.spot:
+            self.old_spot, self.spot = self._shown_spot()[0], spot
+            self.moving.stop()
+            self.moving.start()
+
+    def _dodge(self):
+        """Macht dem Rechteck Platz. Nur beim Ziehen: Sonst liefe die Auswahl weg, wenn man sie anklicken will."""
+        used = QRectF(*self.drag).normalized().adjusted(-40, -40, 40, 40)
+        free = [s for s in ("oben", "unten") if not self._bar(s).intersects(used)]
+        self._move_bar(self.spot if self.spot in free else free[0] if free else None)
+
     def _buttons(self):
         w, h, gap = 118, 34, 6
-        x = (self.width() - 3 * w - 2 * gap) / 2
-        return [QRectF(x + i * (w + gap), 18, w, h) for i in range(3)]
+        bar = self._bar(self._shown_spot()[0] or "oben")
+        return [QRectF(bar.x() + i * (w + gap), bar.y(), w, h) for i in range(3)]
+
+    def _button_at(self, p):
+        return next((i for i, r in enumerate(self._buttons()) if r.contains(p)), None)
 
     def paintEvent(self, _):
         p = QPainter(self)
@@ -347,14 +393,16 @@ class SnipOverlay(QWidget):
             if self.hover:
                 hint = self._paint_window(p)
         p.setFont(QFont("Segoe UI", 10))
+        spot, visible = self._shown_spot()
+        p.setOpacity(visible)
         for i, r in enumerate(self._buttons()):
-            p.setPen(QPen(ACCENT, 1.2))
-            p.setBrush(ACCENT.darker(180) if self.mode == i + 1 else QColor(24, 26, 32))
+            p.setPen(QPen(QColor("white") if self.over == i else ACCENT, 2 if self.over == i else 1.2))
+            p.setBrush(ACCENT.darker(140) if self.over == i else ACCENT.darker(180) if self.mode == i + 1 else QColor(24, 26, 32))
             p.drawRoundedRect(r, 8, 8)
             p.setPen(QColor("white"))
             p.drawText(r, Qt.AlignmentFlag.AlignCenter, self.CHOICES[i])
         width = p.fontMetrics().horizontalAdvance(hint) + 28
-        box = QRectF((self.width() - width) / 2, 58, width, 26)
+        box = QRectF((self.width() - width) / 2, self._bar(spot or "oben").y() + 40, width, 26)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(24, 26, 32))
         p.drawRoundedRect(box, 8, 8)

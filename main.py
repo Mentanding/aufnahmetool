@@ -2,9 +2,7 @@
 import ctypes
 import ctypes.wintypes
 import io
-import subprocess
 import sys
-import tempfile
 import threading
 import time
 import wave
@@ -14,8 +12,8 @@ from pathlib import Path
 ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Aufnahmetool")
 
 import numpy as np
-from PySide6.QtCore import QObject, QRect, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QGuiApplication, QImage
+from PySide6.QtCore import QFile, QObject, QRect, QTimer, QUrl, Signal
+from PySide6.QtGui import QCursor, QDesktopServices, QGuiApplication, QImage
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
@@ -23,22 +21,14 @@ import capture
 import media
 import settings as store
 import ui
+import videoeditor
 import youtube
-from capture import NO_WINDOW, Recorder, tool
+from capture import Recorder
 from editor import Editor
-from hotkeys import PRINT, SHIFT, WIN, Hotkeys
+from hotkeys import DELETE, PRINT, SHIFT, SPACE, WIN, Hotkeys
 from snip import SnipOverlay, copy_image, save_original
 
 NAME = "Aufnahmetool"
-
-
-def first_frame(path):
-    """Vorschaubild eines Videos."""
-    with tempfile.TemporaryDirectory() as tmp:
-        out = Path(tmp) / "bild.png"
-        subprocess.run([tool("ffmpeg"), "-v", "error", "-i", str(path), "-frames:v", "1", "-vf", "scale=320:-2", str(out)],
-                       creationflags=NO_WINDOW, stdin=subprocess.DEVNULL)
-        return QImage(str(out))
 
 
 def _chime(*notes):
@@ -53,7 +43,7 @@ def _chime(*notes):
     return out.getvalue()
 
 
-CHIME_START, CHIME_STOP = _chime(660, 990), _chime(990, 660)
+CHIME_START, CHIME_STOP, CHIME_SNIP = _chime(660, 990), _chime(990, 660), _chime(1320)
 
 
 def play(sound):
@@ -74,6 +64,10 @@ class App(QObject):
         self.keys = Hotkeys()
         self.window = ui.MainWindow(self.settings, self.keys, self.account)
         self.badge = ui.RecordingBadge()
+        self.frame = ui.RecordingFrame()
+        self.loading = ui.Loading()
+        self.loading.clicked.connect(self.show_window)
+        self.watched = None     # Arbeit, die die Ladeanzeige gerade zeigt
         self.snipper = SnipOverlay(self.keys, self.settings)
         self.recorder = None
         self.shown_icon = None
@@ -86,6 +80,9 @@ class App(QObject):
         self.dialogs = set()    # offene Dialoge
 
         self.keys.triggered.connect(self._hotkey)
+        self.keys.quick_pressed.connect(self._quick)
+        self.quick = {}         # Tasten der aktuellen Screenshot-Meldung
+        self.quick_toast = None
         self.chimed.connect(self._start)
         self.snipper.done.connect(self._snipped)
         w = self.window
@@ -93,8 +90,9 @@ class App(QObject):
         w.snip_clicked.connect(self._snip_from_window)
         w.settings_changed.connect(self._apply)
         w.video_action.connect(self.video_action)
+        w.edited.connect(self._save_edit)
         w.youtube_clicked.connect(self._youtube_button)
-        w.toast_preview.connect(self._toast_preview)
+        w.preview.connect(self._preview)
         w.quit_requested.connect(self.quit)
 
         # normal, dazu zwei zum Blinken während der Aufnahme
@@ -108,7 +106,7 @@ class App(QObject):
         menu.addAction("Beenden", self.quit)
         self.menu = menu
         self.tray.setContextMenu(menu)
-        self.tray.activated.connect(lambda why: why == QSystemTrayIcon.ActivationReason.Trigger and self.show_window())
+        self.tray.activated.connect(lambda why: why == QSystemTrayIcon.ActivationReason.DoubleClick and self.show_window())
         self.tray.show()
 
         self.tray_hint = None
@@ -119,6 +117,7 @@ class App(QObject):
         self._apply()
         for tmp in capture.unfinished(self.settings["video_dir"]):
             self.run_job("Rette abgebrochene Aufnahme", lambda job, t=tmp: capture.finish(t), self._recorded)
+        threading.Thread(target=capture.small_works, daemon=True).start()  # vorab klären, damit der Start nicht wartet
 
     # --- Hintergrundarbeiten
 
@@ -133,8 +132,25 @@ class App(QObject):
         job.start()
         return job
 
+    def _watch(self, title, job):
+        """Zeigt die Arbeit in der Ladeanzeige."""
+        self.watched = job
+        self.loading.begin()
+        self.loading.report(title, 0.0, "")
+        job.progressed.connect(lambda share, text: self.watched is job and self.loading.report(title, share, text))
+        job.finished.connect(lambda: self.watched is job and self.loading.end())
+
     def _error(self, title, text):
         self.toast = ui.Toast(f"{title}: das hat nicht geklappt", text)
+
+    def _preview(self, key):
+        """Zeigt sofort, was eine gerade geänderte Einstellung bewirkt."""
+        if key == "tray_hint":
+            self._show_tray_hint("Hier sitzt das Symbol")
+        elif key in ("beep", "snip_beep") and not self.recorder and not self.starting:  # sonst wäre der Ton im Video
+            threading.Thread(target=play, args=(CHIME_START if key == "beep" else CHIME_SNIP,), daemon=True).start()
+        elif key in ("toast_place", "toast_seconds"):
+            self._toast_preview()
 
     def _toast_preview(self):
         self.toast = ui.Toast("So sehen deine Meldungen aus", "Zum Beispiel nach einer Aufnahme oder einem Screenshot.")
@@ -146,7 +162,7 @@ class App(QObject):
         if self.settings["tray_hint"]:
             self.tray_hint = ui.TrayHint(self.tray, title, "Das Symbol sitzt hier unten rechts neben der Uhr, auch wenn du das Fenster "
                                          "schließt. Siehst du es nicht, klick auf den kleinen Pfeil ⌃ und zieh es neben die Uhr.\n"
-                                         "Klick darauf = öffnen, Rechtsklick = beenden.", self._no_tray_hint)
+                                         "Doppelklick darauf = öffnen, Rechtsklick = beenden.", self._no_tray_hint)
 
     def _no_tray_hint(self):
         self.window.hint.setChecked(False)
@@ -158,6 +174,8 @@ class App(QObject):
         s = self.settings
         ui.Toast.place, ui.Toast.seconds = s["toast_place"], s["toast_seconds"]
         bindings = [(name, combo) for name in ("record", "sound", "mic", "snip") for combo in s[f"key_{name}"]]
+        if s["two_keys"]:
+            bindings += [("screen", combo) for combo in s["key_screen"]]
         if s["replace_snipping"]:
             bindings += [("snip", (WIN | SHIFT, 0x53)), ("snip", (0, PRINT))]
         self.keys.set_bindings(bindings)
@@ -168,7 +186,10 @@ class App(QObject):
 
     def _hotkey(self, name):
         if name == "record":
-            self.toggle(capture.foreground_window())
+            window = capture.foreground_window() or (self.active if self.window.isActiveWindow() else None)
+            self.toggle(window, "fenster" if self.settings["two_keys"] else None)
+        elif name == "screen":
+            self.toggle(None, "bildschirm")
         elif name == "snip":
             self.snipper.start()
         else:
@@ -178,12 +199,17 @@ class App(QObject):
 
     # --- Aufnahme
 
-    def toggle(self, window):
+    def toggle(self, window, source=None):
+        """source: „fenster“ oder „bildschirm“, sonst gilt die Auswahl im Menü."""
         if self.saving or self.starting:
             return
         if self.recorder:
             self.stop()
-        elif self.settings["beep"]:  # erst der Ton, dann die Aufnahme: So ist er nicht im Video
+            return
+        if (source or self.settings["source"]) == "bildschirm":
+            window = None
+        self._hold(True)
+        if self.settings["beep"]:  # erst der Ton, dann die Aufnahme: So ist er nicht im Video
             self.starting = True
             threading.Thread(target=lambda: (play(CHIME_START), self.chimed.emit(window)), daemon=True).start()
         else:
@@ -195,10 +221,11 @@ class App(QObject):
         if window and not ctypes.windll.user32.IsWindow(ctypes.wintypes.HWND(window.hwnd)):
             window = None
         try:
-            self.recorder = Recorder(window if s["source"] == "fenster" else None, s["chrome"], s["fps"], s["video_dir"], s["mic"],
-                                     not s["sound"], not s["mic_on"])
+            self.recorder = Recorder(window, s["chrome"], s["fps"], s["video_dir"], s["mic"],
+                                     not s["sound"], not s["mic_on"], s["auto_compress"])
         except OSError as e:
             self._error("Aufnahme starten", str(e))
+            self._hold(False)
             return
         self.badge.begin(self._badge_area(), s["corner"])
         self.tray_record.setText("Aufnahme stoppen")
@@ -210,12 +237,31 @@ class App(QObject):
         target = self.recorder.target
         if not target:
             return QGuiApplication.primaryScreen().geometry()
-        screen = self._screen_of(target.hwnd)
+        area = self._on_screen(target.hwnd, *capture._client_rect(target.hwnd))
+        return area if area.width() >= 200 and area.height() >= 80 else self._screen_of(target.hwnd).geometry()
+
+    def _place_frame(self):
+        """Roter Rahmen um genau das, was aufgenommen wird, in Chrome also nur um den gewählten Ausschnitt."""
+        target = self.recorder.target
+        if not target:
+            area = self._badge_area()
+        else:
+            l, t, r, b = capture._client_rect(target.hwnd)
+            if len(self.recorder.regions) == 1:
+                x, y, w, h = self.recorder.regions[0]
+                l, t, r, b = l + x, t + y, l + x + w, t + y + h
+            area = self._on_screen(target.hwnd, l, t, r, b)
+        if self.settings["frame"] and area.width() > 20 and area.height() > 20:
+            self.frame.place(area, target and target.hwnd)
+        else:  # abgeschaltet oder Fenster minimiert
+            self.frame.hide()
+
+    def _on_screen(self, hwnd, l, t, r, b):
+        """Rechnet Bildschirmpixel in Qt-Koordinaten um und schneidet auf den Bildschirm zu."""
+        screen = self._screen_of(hwnd)
         g, dpr = screen.geometry(), screen.devicePixelRatio()
-        l, t, r, b = capture._client_rect(target.hwnd)
-        area = QRect(round(g.left() + (l - g.left()) / dpr), round(g.top() + (t - g.top()) / dpr),
+        return QRect(round(g.left() + (l - g.left()) / dpr), round(g.top() + (t - g.top()) / dpr),
                      round((r - l) / dpr), round((b - t) / dpr)).intersected(g)
-        return area if area.width() >= 200 and area.height() >= 80 else g
 
     @staticmethod
     def _screen_of(hwnd):
@@ -230,6 +276,7 @@ class App(QObject):
         recorder, self.recorder, self.saving = self.recorder, None, True
         beep = self.settings["beep"]
         self.badge.end()
+        self.frame.hide()
         self.shown_icon = None
         self.tray.setIcon(self.icons[0])
         self.tray_record.setText("Aufnahme starten")
@@ -242,6 +289,8 @@ class App(QObject):
             return capture.finish(recorder.tmp, lambda share: job.progress(0.3 + 0.6 * share, "wird gespeichert"))
 
         job = self.run_job("Aufnahme", work, self._recorded)
+        self.loading.pause(False)
+        self._watch("Aufnahme wird gespeichert", job)
         job.finished.connect(self._saved)
         self._tick()
 
@@ -250,16 +299,26 @@ class App(QObject):
         self._tick()
         if self.quitting:
             self.quit()
+            return
+        self._hold(False)
 
     def _recorded(self, path):
-        info = media.probe(path)
         self.window.refresh_videos()
-        self.toast = ui.Toast("Aufnahme gespeichert", f"{path.name}\n{ui.clock(info['duration'])}  ·  {ui.human_size(info['size'])}",
-                              first_frame(path), on_click=lambda: ui.open_path(path),
+        info = media.probe(path)
+        self.toast = ui.Toast("Aufnahme gespeichert",
+                              f"{path.name}\n{ui.clock(info['duration'])}  ·  {ui.human_size(info['size'])}",
+                              ui.frame_at(path), on_click=lambda: self.video_action("edit", str(path)),
                               buttons=[(text, lambda a=a: self.video_action(a, str(path))) for text, a in
-                                       (("YouTube", "youtube"), ("Verkleinern", "compress"), ("Short", "short"), ("Ordner", "folder"))])
+                                       (("Bearbeiten", "edit"), ("YouTube", "youtube"), ("Short", "short"), ("Ordner", "folder"))])
+
+    def _hold(self, on):
+        """Während einer Aufnahme hat sie die Grafikkarte für sich allein."""
+        self.loading.pause(on)
+        for job in self.jobs:
+            job.hold(on)
 
     def _tick(self):
+        self._watch_quick()
         seconds = 0
         if self.recorder:
             seconds = time.time() - self.recorder.started
@@ -270,6 +329,7 @@ class App(QObject):
                 self.stop()  # aufgenommenes Fenster wurde geschlossen
                 return
             self.badge.place(self._badge_area(), self.settings["corner"])  # wandert mit dem Fenster mit
+            self._place_frame()
             icon = self.icons[1 + int(seconds / 0.6) % 2]
             if icon is not self.shown_icon:
                 self.shown_icon = icon
@@ -283,8 +343,13 @@ class App(QObject):
 
     def video_action(self, action, path):
         name = Path(path).name
-        if action == "play":
-            ui.open_path(path)
+        if action == "edit":
+            try:
+                self.window.open_video(path)
+            except (RuntimeError, KeyError, ValueError) as e:
+                self._error(name, str(e))
+                return
+            self.show_window()
         elif action == "folder":
             ui.show_in_folder(path)
         elif action == "compress":
@@ -299,6 +364,17 @@ class App(QObject):
                 "Short", lambda job, start=dialog.bar.start, end=dialog.bar.end: media.make_short(path, start, end, job), self._short_done))
         elif action == "youtube":
             self.upload(path)
+
+    def _save_edit(self, path, project, replace):
+        job = self.run_job("Bearbeiten", lambda job: videoeditor.export(path, project, replace, job), self._edit_done)
+        self._watch("Video wird erstellt", job)
+
+    def _edit_done(self, path):
+        self.window.refresh_videos()
+        info = media.probe(path)
+        self.toast = ui.Toast("Bearbeitetes Video gespeichert", f"{path.name}\n{ui.clock(info['duration'])}  ·  {ui.human_size(info['size'])}",
+                              ui.frame_at(path), on_click=lambda: ui.open_path(path),
+                              buttons=[("YouTube", lambda: self.upload(path)), ("Ordner", lambda: ui.show_in_folder(path))])
 
     def _compressed(self, original, r):
         self.window.refresh_videos()
@@ -315,22 +391,23 @@ class App(QObject):
             done(f"Original gelöscht, {ui.human_size(r['before'])} frei.")
 
         self.question = ui.Toast("Original behalten?",
-                                 f"Verkleinert: {saved}\nKein sichtbarer Unterschied (Bildtreue {r['quality']:.0f} von 100). Löschen ist endgültig.",
-                                 first_frame(r["path"]), on_click=lambda: ui.open_path(r["path"]), question=True,
+                                 f"Verkleinert: {saved}\nKein sichtbarer Unterschied. Löschen ist endgültig.",
+                                 ui.frame_at(r["path"]), on_click=lambda: ui.open_path(r["path"]), question=True,
                                  buttons=[("Original löschen", delete), ("Original behalten", lambda: done("Das Original bleibt erhalten."))])
 
     def _compress_done(self, path, text):
-        self.toast = ui.Toast("Video verkleinert", text, first_frame(path), on_click=lambda: ui.open_path(path),
+        self.toast = ui.Toast("Video verkleinert", text, ui.frame_at(path), on_click=lambda: ui.open_path(path),
                               buttons=[("YouTube", lambda: self.upload(path)), ("Ordner", lambda: ui.show_in_folder(path))])
 
     def _short_done(self, path):
         self.window.refresh_videos()
-        self.toast = ui.Toast("Short fertig", path.name, first_frame(path), on_click=lambda: ui.open_path(path),
+        self.toast = ui.Toast("Short fertig", path.name, ui.frame_at(path), on_click=lambda: ui.open_path(path),
                               buttons=[("YouTube", lambda: self.upload(path)), ("Ordner", lambda: ui.show_in_folder(path))])
 
     def _open(self, dialog, on_accept):
         """Zeigt einen Dialog, ohne den Rest zu sperren: Screenshots, Meldungen und Aufnahme gehen weiter."""
-        dialog.setStyleSheet(ui.STYLE)
+        dialog.setStyleSheet(ui.STYLE + (ui.UPLOAD_STYLE if isinstance(dialog, ui.UploadDialog) else ""))
+        ui.dark_title(dialog)
         self.dialogs.add(dialog)
         dialog.accepted.connect(on_accept)
         dialog.finished.connect(lambda _: self.dialogs.discard(dialog))
@@ -356,7 +433,7 @@ class App(QObject):
         if not self.account.logged_in:
             self.connect_youtube(lambda: self.upload(path))
             return
-        dialog = ui.UploadDialog(path, self.settings)
+        dialog = ui.UploadDialog(path, self.settings, self.account.channel)
         self._open(dialog, lambda: self._start_upload(path, dialog))
 
     def _start_upload(self, path, dialog):
@@ -380,6 +457,8 @@ class App(QObject):
         QTimer.singleShot(250, self.snipper.start)
 
     def _snipped(self, image, app):
+        if self.settings["snip_beep"] and not self.recorder:  # sonst wäre der Ton im Video
+            threading.Thread(target=play, args=(CHIME_SNIP,), daemon=True).start()
         store.save(self.settings)  # Modus und Mausrad-Stufe fürs nächste Mal
         copied = copy_image(image)
         try:
@@ -391,21 +470,53 @@ class App(QObject):
 
     def _picture_toast(self, title, path, image, copied):
         state = "✓ In der Zwischenablage, einfügen mit Strg+V" if copied else "✗ Nicht in der Zwischenablage! Ein anderes Programm blockiert sie."
-        buttons = [("Bearbeiten", lambda: self.edit(path)), ("Ordner", lambda: ui.show_in_folder(path))]
+        actions = [("Bearbeiten", lambda: self.edit(path), "Leertaste"), ("Löschen", lambda: self._delete_picture(path), "Entf"),
+                   ("Ordner", lambda: ui.show_in_folder(path), "P")]
+        buttons = list(actions)
         if not copied:
             buttons.insert(0, ("Nochmal kopieren", lambda: self._picture_toast(title, path, image, copy_image(image))))
-        self.toast = ui.Toast(f"{title}  ·  {image.width()} × {image.height()}", state, image, buttons,
-                              on_click=lambda: self.edit(path))
+        self.toast = self.quick_toast = ui.Toast(f"{title}  ·  {image.width()} × {image.height()}", state, image, buttons,
+                                                 on_click=lambda: self.edit(path))
+        self.quick = {key: action for key, (_, action, _) in zip("edp", actions)}
+        ctypes.windll.user32.GetAsyncKeyState(1)  # frühere Klicks vergessen
+        self.keys.quick = {SPACE: "e", DELETE: "d", 0x50: "p"}
+
+    def _quick(self, name):
+        """Taste zur Screenshot-Meldung. Leer: Es wurde etwas anderes getippt, dann gelten die Tasten nicht mehr."""
+        toast, self.quick_toast = self.quick_toast, None
+        if not toast or not toast.isVisible():
+            return
+        if name:
+            toast.dismiss()
+            self.quick[name]()
+        else:
+            toast.release_keys()
+
+    def _watch_quick(self):
+        """Nimmt die Tasten zurück, wenn die Meldung weg ist oder woanders geklickt wurde."""
+        if not self.quick_toast:
+            return
+        toast = self.quick_toast
+        clicked = ctypes.windll.user32.GetAsyncKeyState(1) & 0x8001
+        if not toast.isVisible() or toast.leaving or clicked and not toast.geometry().contains(QCursor.pos()):
+            self.keys.quick = {}
+            self._quick("")
+
+    def _delete_picture(self, path):
+        gone = QFile.moveToTrash(str(path))
+        ok = gone[0] if isinstance(gone, tuple) else gone
+        self.toast = ui.Toast("Screenshot gelöscht" if ok else "Screenshot nicht gelöscht",
+                              "Er liegt im Papierkorb. In der Zwischenablage ist er noch." if ok else "Die Datei wird gerade benutzt.")
 
     def edit(self, path):
         editor = Editor(path)
-        editor.setStyleSheet(ui.STYLE + "Editor{background:#16181d}")
+        editor.setStyleSheet(ui.STYLE + "Editor{background:#101216}")
         editor.setWindowIcon(ui.app_icon())
+        ui.dark_title(editor)
         self.editors.add(editor)
         editor.destroyed.connect(lambda: self.editors.discard(editor))
         editor.finished.connect(lambda out, ok: self._picture_toast("Bearbeitet", out, QImage(str(out)), ok))
-        editor.show()
-        editor.activateWindow()
+        ui.bring_front(editor)
 
     # --- Programm
 
@@ -423,12 +534,12 @@ class App(QObject):
         if self.saving:
             return
         for job in list(self.jobs):
-            job.cancelled = True
+            job.cancel()
         for job in list(self.jobs):
             job.wait(5000)
         self.keys.close()
         self.tray.hide()
-        QApplication.quit()
+        QApplication.exit()  # quit() bricht ab, weil das offene Fenster sich beim Schließen nur versteckt
 
 
 def main():
@@ -448,10 +559,12 @@ def main():
     QLocalServer.removeServer(NAME)
     server.listen(NAME)
 
+    first = not store.FILE.exists()  # allererster Start: App() legt die Datei an
     tool_app = App()
     server.newConnection.connect(lambda: (server.nextPendingConnection().close(), tool_app.show_window()))
     if "--hintergrund" not in sys.argv:
-        tool_app.show_window()
+        if first or not tool_app.settings["start_hidden"]:
+            tool_app.show_window()
         QTimer.singleShot(900, lambda: tool_app._show_tray_hint("Das Aufnahmetool läuft"))
     return app.exec()
 

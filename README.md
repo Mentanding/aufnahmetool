@@ -1,31 +1,32 @@
 # Aufnahmetool
 
-Bildschirm aufnehmen, Screenshots machen und bearbeiten, Videos verkleinern, Shorts bauen und auf YouTube hochladen. Alles in einem kleinen Programm für Windows, das unauffällig neben der Uhr läuft.
+Bildschirm aufnehmen, Screenshots und Videos bearbeiten, verkleinern, Shorts bauen und auf YouTube hochladen. Alles in einem kleinen Programm für Windows, das unauffällig neben der Uhr läuft.
 
 *English: a small Windows screen recorder and snipping tool in the spirit of ShadowPlay. The interface and this documentation are in German. Requires an NVIDIA graphics card.*
 
 <p>
-<img src="docs/bilder/aufnahme.png" width="260" alt="Seite Aufnahme">
-<img src="docs/bilder/videos.png" width="260" alt="Seite Videos">
-<img src="docs/bilder/einstellungen.png" width="260" alt="Seite Einstellungen">
+<img src="docs/bilder/aufnahme.png" width="330" alt="Seite Aufnahme">
+<img src="docs/bilder/videos.png" width="330" alt="Seite Videos">
 </p>
 
 Die Bilder zeigen die echte Oberfläche mit Beispielinhalten.
 
 ## Inhalt
 
-[Voraussetzungen](#voraussetzungen) · [Installation](#installation) · [Shortcuts](#shortcuts) · [Aufnehmen](#aufnehmen) · [Screenshots](#screenshots) · [Bild bearbeiten](#bild-bearbeiten) · [Videos verkleinern](#videos-verkleinern) · [Short erstellen](#short-erstellen) · [YouTube](#auf-youtube-hochladen) · [Einstellungen](#einstellungen) · [Datenschutz](#datenschutz) · [Technik](#so-funktioniert-es) · [Grenzen](#bekannte-grenzen)
+[Voraussetzungen](#voraussetzungen) · [Installation](#installation) · [Shortcuts](#shortcuts) · [Aufnehmen](#aufnehmen) · [Screenshots](#screenshots) · [Bild bearbeiten](#bild-bearbeiten) · [Videos bearbeiten](#videos-bearbeiten) · [Videos verkleinern](#videos-verkleinern) · [Short erstellen](#short-erstellen) · [YouTube](#auf-youtube-hochladen) · [Einstellungen](#einstellungen) · [Datenschutz](#datenschutz) · [Technik](#so-funktioniert-es) · [Grenzen](#bekannte-grenzen)
 
 ## Voraussetzungen
 
 - Windows 11. Nur dort ist das Programm getestet.
-- NVIDIA-Grafikkarte. Aufgenommen wird mit ihrem Videochip (NVENC). Zum Verkleinern muss die Karte AV1 beherrschen, also ab der RTX-40-Reihe.
-- Python 3.13
-- [ffmpeg](https://www.gyan.dev/ffmpeg/builds/) ab Version 8 in der „full“-Fassung, erreichbar über den `PATH`. Benötigt werden unter anderem `gfxcapture`, `h264_nvenc`, `av1_nvenc` und `libvmaf`.
+- NVIDIA-Grafikkarte. Aufgenommen wird mit ihrem Videochip (NVENC). Kleine Dateien und die Videobearbeitung brauchen AV1, also eine Karte ab der RTX-40-Reihe. Ältere nehmen in H.264 auf.
+- Nur für den Quellcode: Python 3.13
+- Nur für den Quellcode: [ffmpeg](https://www.gyan.dev/ffmpeg/builds/) ab Version 8 in der „full“-Fassung, erreichbar über den `PATH`. Benötigt werden unter anderem `gfxcapture`, `h264_nvenc` und `av1_nvenc`.
 
 ## Installation
 
-In PowerShell im Projektordner:
+**Fertiges Programm:** Unter [Releases](https://github.com/Mentanding/aufnahmetool/releases) das ZIP herunterladen, vollständig entpacken und `Aufnahmetool.exe` starten. Python und ffmpeg braucht man dafür nicht. Das Programm ist nicht signiert, deshalb kann Windows beim ersten Start warnen: „Weitere Informationen“ und „Trotzdem ausführen“.
+
+**Aus dem Quellcode**, in PowerShell im Projektordner:
 
 ```powershell
 python -m venv .venv
@@ -45,43 +46,46 @@ Das Ergebnis liegt in `dist\Aufnahmetool\Aufnahmetool.exe`. Läuft das Programm 
 
 | Taste | Wirkung |
 |---|---|
-| Strg+F9 | Aufnahme starten und stoppen |
+| Strg+F9 | Aktives Fenster aufnehmen, noch einmal stoppt |
+| Strg+F8 | Ganzen Bildschirm aufnehmen, noch einmal stoppt |
 | Strg+F10 | Computer-Ton stumm, auch während der Aufnahme |
 | Strg+F11 | Mikro stumm, auch während der Aufnahme |
 | Win+Shift+S oder Druck | Screenshot (ersetzt das Snipping-Tool von Windows, abschaltbar) |
 
 Jede Funktion kann bis zu zwei eigene Shortcuts haben. In den Einstellungen den Shortcut anklicken und die neuen Tasten drücken. Rücktaste entfernt ihn, Esc bricht ab.
 
+Wer nur einen Shortcut für beides will, schaltet „Zwei Shortcuts“ aus. Dann gilt, was im Menü gewählt ist.
+
 ## Aufnehmen
 
 <img src="docs/bilder/aufnahme-laeuft.png" width="300" alt="Laufende Aufnahme">
 
-**Was aufgenommen wird.** Entweder das Fenster, das beim Start aktiv ist, oder der ganze Bildschirm. Welches Fenster erkannt wurde, steht unter dem roten Knopf.
+**Was aufgenommen wird.** Entweder das Fenster, das beim Start aktiv ist, oder der ganze Bildschirm. Beides hat einen eigenen Shortcut, der rote Knopf nimmt, was im Menü gewählt ist. Welches Fenster erkannt wurde, steht unter dem roten Knopf.
 
 **Chrome.** Für Chrome lässt sich wählen, was im Video landet. Das funktioniert mit Tabs oben und mit Tabs an der Seite:
 
 | Auswahl | Im Video |
 |---|---|
 | Nur das Bild | nur die Webseite |
-| Bild + Tabs (ohne URL) | Webseite und Tabs |
-| Bild + URL (ohne Tabs) | Webseite und Adressleiste |
-| Ganzes Chrome-Fenster | alles |
+| Mit Tabs | Webseite und Tabs |
+| Mit Adresse | Webseite und Adressleiste |
+| Alles | alles |
 
 Klappt eine seitliche Tableiste über die Seite aus, obwohl Tabs abgewählt sind, erscheint sie nicht im Video. An ihrer Stelle steht solange das letzte Bild ohne Leiste.
 
 **Bilder pro Sekunde.** 24, 30, 50, 60, 90, 120, 144, 165, 240 oder „Unbegrenzt“.
 
-**Ton.** Computer-Ton und Mikro landen auf zwei getrennten Spuren, das Mikro nur dann, wenn darauf etwas zu hören war. Neu angeschlossene oder deaktivierte Mikros erkennt das Programm von selbst.
+**Ton.** War auf dem Mikro etwas zu hören, enthält das Video drei Spuren: zuerst alles zusammen, denn die spielt jeder Player ab, danach Computer-Ton und Mikro einzeln zum Bearbeiten. Neu angeschlossene oder deaktivierte Mikros erkennt das Programm von selbst.
 
 **Bluetooth-Kopfhörer.** Öffnet ein Programm deren Mikro, schaltet Windows in den Telefonmodus, und der Ton klingt schlechter oder plötzlich lauter. Die Einstellung „Automatisch“ nimmt ein Bluetooth-Mikro deshalb nur mit, solange ein anderes Programm es ohnehin benutzt, zum Beispiel Discord.
 
 **F11 und Größenänderungen.** Die Aufnahme läuft weiter. Das Video bekommt die größte vorgekommene Auflösung.
 
-**Anzeige.** Während der Aufnahme zeigt eine kleine Einblendung Laufzeit, Ton und Mikro. Sie sitzt in der Ecke des aufgenommenen Fensters, bleibt im Vordergrund, lässt Klicks durch und ist im Video nicht zu sehen. Das Symbol neben der Uhr blinkt rot, und Start und Ende meldet ein kurzer Ton, der nicht mit aufgenommen wird.
+**Anzeige.** Während der Aufnahme zeigt eine kleine Einblendung Laufzeit, Ton und Mikro. Sie sitzt in der Ecke des aufgenommenen Fensters, bleibt im Vordergrund, lässt Klicks durch und ist im Video nicht zu sehen. Ein dünner roter Rahmen umgibt den aufgenommenen Bereich, auch er fehlt im Video. Das Symbol neben der Uhr blinkt rot, und Start und Ende meldet ein kurzer Ton, der nicht mit aufgenommen wird.
 
 <img src="docs/bilder/anzeige.png" width="150" alt="Anzeige während der Aufnahme">
 
-**Danach.** Eine Meldung bietet die nächsten Schritte an. Liegt die Maus darauf, wartet sie.
+**Danach.** Das Video ist nach ein, zwei Sekunden fertig und schon [klein](#videos-verkleinern). Eine Meldung bietet die nächsten Schritte an. Liegt die Maus darauf, wartet sie.
 
 <img src="docs/bilder/meldung-aufnahme.png" width="390" alt="Meldung nach der Aufnahme">
 
@@ -92,7 +96,7 @@ Gespeichert wird im Videoordner von ShadowPlay, falls vorhanden, sonst unter `Vi
 Der Bildschirm wird eingefroren, dann wählst du mit einer Taste oder per Klick:
 
 - **1 Vollbild** macht sofort ein Foto.
-- **2 Rechteck** ziehst du mit der Maus auf.
+- **2 Rechteck** ziehst du mit der Maus auf. Kommst du dabei der Auswahl zu nahe, weicht sie aus.
 - **3 Fenster** fotografiert das Fenster unter der Maus, auch wenn ein anderes davorliegt.
 
 Esc oder Rechtsklick bricht ab. Beim nächsten Mal startet der Screenshot gleich im zuletzt benutzten Modus.
@@ -103,25 +107,44 @@ Esc oder Rechtsklick bricht ab. Beim nächsten Mal startet der Screenshot gleich
 
 <img src="docs/bilder/screenshot-nur-seite.png" width="700" alt="Nur die Webseite fotografieren">
 
+Zur Meldung nach dem Screenshot gibt es Tasten: **Leertaste** bearbeitet, **Entf** verschiebt das Bild in den Papierkorb, **P** zeigt es im Ordner. Sie gelten nur, bis du etwas anderes tippst oder woanders hinklickst.
+
 Jedes Bild landet in der Zwischenablage und als PNG unter `Bilder\Aufnahmetool`. Das Programm prüft, ob es wirklich in der Zwischenablage angekommen ist, und sagt Bescheid, falls nicht.
 
 ## Bild bearbeiten
 
 <img src="docs/bilder/editor.png" width="700" alt="Bildbearbeitung">
 
-- Zeichnen in sechs Farben mit einstellbarer Strichstärke
-- Zuschneiden
-- Unkenntlich machen
+- Stift, Pfeil, Kasten und Text in sechs Farben. Am Mauszeiger siehst du vorher Größe und Farbe.
+- Zuschneiden an Ecken und Kanten, jederzeit wieder änderbar
+- Unkenntlich machen mit einstellbarer Stärke. Bei niedrigen Werten kann Text lesbar bleiben.
 - Schwärzen. Für Passwörter und andere wirklich geheime Angaben die sichere Wahl.
+- Alles steht rechts im Verlauf und lässt sich dort anklicken, verschieben, in der Größe ändern oder löschen.
+- Zoom mit Strg + Mausrad, mit dem Hand-Werkzeug auch ohne Strg
+- Jedes Werkzeug hat eine Taste, sie steht auf dem Knopf.
 - Zurück mit Strg+Z, vor mit Strg+Y
 
-„Fertig“ oder Strg+S speichert neben dem Original als `… bearbeitet.png` und kopiert das Ergebnis. Das Original bleibt unverändert.
+„Anwenden und Kopieren“ oder Enter speichert neben dem Original als `… bearbeitet.png` und kopiert das Ergebnis. Das Original bleibt unverändert.
+
+## Videos bearbeiten
+
+Unter „Videos“ öffnet ein Doppelklick das Video direkt im Programm.
+
+<img src="docs/bilder/videoeditor.png" width="800" alt="Videobearbeitung mit Zeitleiste, Tonspuren und Zeichnungen">
+
+- **Zeitleiste:** Beim Ziehen ist das Bild sofort da.
+- **Ton:** Computer-Ton und Mikro sind als Wellen zu sehen. Jede Spur lässt sich stumm schalten oder mit +, − und Mausrad lauter und leiser machen. Was stumm ist, kommt nicht ins gespeicherte Video.
+- **Schneiden:** Anfang und Ende an den weißen Griffen ziehen. „Hier teilen“ zerlegt das Video, ein angeklickter Teil lässt sich löschen.
+- **Bereich:** nur einen Teil des Bildes behalten, frei oder in festen Formaten wie 16:9 und 9:16
+- **Zeichnen:** Stift, Pfeil, Kasten und Text, auch während das Video läuft. Striche entstehen im fertigen Video so, wie du sie gezeichnet hast. Wie lange etwas zu sehen ist, stellst du ein, ziehst es am Balken oder drehst das Mausrad über Balken oder Zeichnung. Die Sekunden stehen dabei.
+
+Gespeichert wird als neues Video oder anstelle des Originals.
 
 ## Videos verkleinern
 
-Das Programm testet an bis zu drei Ausschnitten, wie stark sich das Video verkleinern lässt, ohne dass man es sieht. Maßstab ist die Bildtreue nach [VMAF](https://github.com/Netflix/vmaf) von mindestens 95 von 100. Mit der gefundenen Stufe wandelt es das ganze Video in AV1 um. Streng genommen geht dabei etwas verloren, nur nicht sichtbar. In einem Test wurden aus 151 MB 46 MB. Wie viel es bringt, hängt vom Video ab.
+**Neue Aufnahmen** sind von Anfang an klein, weil das Programm gleich in AV1 aufnimmt. In einem Spiel in 3440 × 1440 waren das gut 40 % weniger als mit H.264, bei einer Bildtreue von 96 von 100 nach [VMAF](https://github.com/Netflix/vmaf). Streng genommen geht dabei etwas verloren, nur nicht sichtbar. Wer H.264 braucht, etwa für ältere Programme, schaltet „Kleine Dateien“ in den Einstellungen aus.
 
-Danach fragt es, ob das Original weg soll. Ohne deinen Klick wird nichts gelöscht.
+**Ältere Videos** verkleinerst du unter „Videos“ von Hand. Danach fragt das Programm, ob das Original weg soll.
 
 <img src="docs/bilder/meldung-original.png" width="390" alt="Frage nach dem Original">
 
@@ -133,9 +156,9 @@ Aus einem Bereich von höchstens 3 Minuten entsteht ein Hochkant-Video mit 1080 
 
 ## Auf YouTube hochladen
 
-<img src="docs/bilder/youtube-upload.png" width="440" alt="Formular zum Hochladen">
+<img src="docs/bilder/youtube-upload.png" width="700" alt="Formular zum Hochladen">
 
-Titel, Beschreibung, Tags, Sichtbarkeit, geplanter Termin, Kategorie, Kinder-Angabe und Vorschaubild gibst du direkt im Programm ein. Voreingestellt ist „Privat“. Ton und Mikro werden für YouTube gemischt, weil dort nur die erste Tonspur zu hören ist. Bricht die Verbindung ab, setzt der Upload fort.
+Titel, Beschreibung, Tags, Sichtbarkeit, geplanter Termin, Kategorie, Kinder-Angabe und Vorschaubild gibst du direkt im Programm ein. Voreingestellt ist „Privat“. YouTube spielt nur die erste Tonspur. Bei älteren Aufnahmen mit zwei Spuren mischt das Programm Ton und Mikro deshalb vorher. Bricht die Verbindung ab, setzt der Upload fort.
 
 ### Einmalig einrichten
 
@@ -156,13 +179,21 @@ Die JSON-Datei ist wie ein Schlüssel: nicht weitergeben und nicht hochladen.
 
 ## Einstellungen
 
+Jede Einstellung zeigt ein Bild, was sie bewirkt. Liegt die Maus darauf, spielt es den Effekt vor.
+
+<img src="docs/bilder/einstellungen.png" width="380" alt="Seite Einstellungen">
+
 - Shortcuts, und ob das Snipping-Tool von Windows ersetzt wird
-- Ecke für die Aufnahme-Anzeige, Ton bei Start und Ende
+- Ecke für die Aufnahme-Anzeige, roter Rahmen
+- Töne bei Start und Ende der Aufnahme und beim Screenshot
+- Kleine Dateien
 - Platz und Dauer der Meldungen, auf Wunsch bis man sie schließt
 - Speicherorte für Videos und Screenshots
 - YouTube an- und abmelden
 
-Schließt du das Fenster, läuft das Programm neben der Uhr weiter, sonst gäbe es keine Shortcuts mehr. Ein Klick auf das Symbol öffnet es, Rechtsklick → „Beenden“ schließt es ganz.
+Schließt du das Fenster, läuft das Programm neben der Uhr weiter, sonst gäbe es keine Shortcuts mehr. Ein Doppelklick auf das Symbol öffnet es, Rechtsklick → „Beenden“ schließt es ganz.
+
+Beim allerersten Start geht das Menü von selbst auf. Danach startet das Programm nur als Symbol neben der Uhr, das lässt sich in den Einstellungen abschalten.
 
 <img src="docs/bilder/hinweis-symbol.png" width="370" alt="Hinweis auf das Symbol neben der Uhr">
 
@@ -181,6 +212,9 @@ Schließt du das Fenster, läuft das Programm neben der Uhr weiter, sonst gäbe 
 | `ui.py` | Fenster, Meldungen, Dialoge |
 | `capture.py` | Aufnahme und Erkennung der Chrome-Bereiche |
 | `audio.py` | Computer-Ton und Mikro |
+| `videoeditor.py` | Videos bearbeiten |
+| `cards.py` | Bilder und Schalter der Einstellungen |
+| `marks.py` | Zeichnungen und Bedienteile für beide Editoren |
 | `media.py` | Verkleinern, Shorts, Ton mischen |
 | `snip.py` | Screenshots und Zwischenablage |
 | `editor.py` | Bildbearbeitung |

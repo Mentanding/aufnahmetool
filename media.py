@@ -1,18 +1,18 @@
 """Nachbearbeitung: verkleinern ohne sichtbaren Verlust, Short erstellen, Tonspuren für YouTube mischen.
 
-Alle Funktionen bekommen ein job-Objekt mit job.progress(anteil, text) und job.cancelled.
+Alle Funktionen bekommen ein job-Objekt mit job.progress(anteil, text), job.cancelled und job.attach(prozess).
 """
 import json
+import os
 import re
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
-from capture import NO_WINDOW, tool
+from capture import MIX, NO_WINDOW, tool
 
 BELOW_NORMAL = 0x00004000
-TARGET_VMAF = 95.0  # ab hier ist im direkten Vergleich kein Unterschied mehr zu sehen
-CQ_RANGE = (22, 46)
 SHORT_MAX = 180.0
 
 
@@ -22,7 +22,7 @@ class Cancelled(Exception):
 
 def probe(path):
     out = subprocess.run([tool("ffprobe"), "-v", "error", "-show_entries",
-                          "format=duration,size:stream=codec_type,codec_name,width,height,avg_frame_rate",
+                          "format=duration,size:stream=codec_type,codec_name,pix_fmt,color_space,nb_frames,width,height,avg_frame_rate",
                           "-of", "json", str(path)],
                          capture_output=True, text=True, encoding="utf-8", creationflags=NO_WINDOW).stdout
     data = json.loads(out or "{}")
@@ -32,15 +32,17 @@ def probe(path):
     num, den = map(int, video["avg_frame_rate"].split("/"))
     return {"duration": float(data["format"].get("duration", 0)), "size": int(data["format"]["size"]),
             "width": video["width"], "height": video["height"], "fps": num / den if den else 60,
-            "codec": video["codec_name"],
+            "codec": video["codec_name"], "pix_fmt": video.get("pix_fmt"), "matrix": video.get("color_space", "unknown"),
+            "frames": int(video.get("nb_frames", 0)),
             "audio": sum(s["codec_type"] == "audio" for s in data["streams"])}
 
 
-def _run(args, job, duration=0.0, span=(0.0, 1.0), text=""):
+def run(args, job, duration=0.0, span=(0.0, 1.0), text=""):
     """ffmpeg ausführen, Fortschritt melden, Abbruch beachten. Liefert die Meldungen von ffmpeg."""
     cmd = [tool("ffmpeg"), "-hide_banner", "-y", "-nostdin", "-stats_period", "0.3", *map(str, args)]
     proc = subprocess.Popen(cmd, stderr=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True, encoding="utf-8",
                             errors="replace", creationflags=NO_WINDOW | BELOW_NORMAL)
+    job.attach(proc)
     log = []
     for line in proc.stderr:  # Zeilenenden "\r" werden im Textmodus mit getrennt
         if job.cancelled:
@@ -53,16 +55,36 @@ def _run(args, job, duration=0.0, span=(0.0, 1.0), text=""):
             job.progress(span[0] + (span[1] - span[0]) * min(done, 1.0), text)
         elif not m:
             log = log[-40:] + [line]
-    if proc.wait():
+    failed = proc.wait()
+    job.attach(None)
+    if job.cancelled:
+        raise Cancelled
+    if failed:
         raise RuntimeError("ffmpeg meldet: " + "".join(log)[-400:])
     return "".join(log)
 
 
-def _av1(cq):
-    return ["-c:v", "av1_nvenc", "-preset", "p7", "-tune", "uhq", "-rc", "vbr", "-cq", cq, "-b:v", "0", "-pix_fmt", "p010le"]
+def av1(cq):
+    """Schnellste Stufe ohne sichtbaren Verlust. Ohne maxrate deckelt der Treiber bei 60 Mbit/s."""
+    return ["-c:v", "av1_nvenc", "-preset", "p3", "-rc", "vbr", "-cq", cq, "-b:v", "0", "-maxrate", "400M", "-bufsize", "400M", "-g", "120"]
 
 
-def _sibling(path, suffix):
+def put_in_place(new, path, job):
+    """Setzt das neue Video an die Stelle des alten. Wartet, solange das alte noch irgendwo geöffnet ist."""
+    while True:
+        if job.cancelled or not path.exists():  # inzwischen vom Nutzer gelöscht oder verschoben
+            raise Cancelled
+        try:
+            old = path.stat()
+            os.utime(new, (old.st_atime, old.st_mtime))
+            os.replace(new, path)
+            return
+        except PermissionError:
+            job.progress(0.99, "Wartet, bis das Video nirgends mehr geöffnet ist")
+            time.sleep(0.5)
+
+
+def sibling(path, suffix):
     path = Path(path)
     out, n = path.with_name(f"{path.stem}{suffix}.mp4"), 2
     while out.exists():
@@ -71,58 +93,26 @@ def _sibling(path, suffix):
 
 
 def compress(path, job):
-    """Sucht an drei Ausschnitten die stärkste Stufe ohne sichtbaren Unterschied und wandelt damit alles um."""
+    """Wandelt ein großes Video in ein kleines um. Neue Aufnahmen sind schon klein und brauchen das nicht."""
+    path = Path(path)
     info = probe(path)
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp = Path(tmp)
-        length = min(2.0, info["duration"])
-        starts = sorted({max(0.0, info["duration"] * p - length / 2) for p in (0.2, 0.5, 0.8)}) if info["duration"] > 8 else [0.0]
-        samples = []
-        for i, start in enumerate(starts):
-            ref = tmp / f"ref{i}.mkv"
-            _run(["-ss", f"{start:.3f}", "-i", path, "-t", length, "-map", "0:v:0", "-c", "copy", "-avoid_negative_ts", "make_zero", ref], job)
-            samples.append(ref)
-
-        def quality(cq):
-            worst = 100.0
-            for ref in samples:
-                small = tmp / "test.mkv"
-                _run(["-i", ref, *_av1(cq), "-fps_mode", "passthrough", small], job)
-                log = _run(["-i", small, "-i", ref, "-lavfi",
-                            "[0:v]format=yuv420p,setpts=N/60/TB[a];[1:v]format=yuv420p,setpts=N/60/TB[b];"
-                            "[a][b]libvmaf=n_threads=6:n_subsample=4", "-f", "null", "-"], job)
-                worst = min(worst, float(re.search(r"VMAF score: ([\d.]+)", log)[1]))
-                if worst < TARGET_VMAF:
-                    break
-            return worst
-
-        low, high = CQ_RANGE
-        best, score = None, 0.0
-        step = 0
-        while low <= high:
-            job.progress(0.03 * step, "Suche beste Einstellung …")
-            step += 1
-            cq = (low + high) // 2
-            q = quality(cq)
-            if q >= TARGET_VMAF:
-                best, score, low = cq, q, cq + 1
-            else:
-                high = cq - 1
-        if best is None:
-            raise RuntimeError("Dieses Video lässt sich nicht ohne sichtbaren Verlust verkleinern.")
-    out = _sibling(path, " klein")
+    on_gpu = info["codec"] in ("h264", "hevc", "av1") and info["pix_fmt"] in ("yuv420p", "yuv420p10le")
+    decode = ["-hwaccel", "cuda", "-hwaccel_output_format", "cuda"] if on_gpu else []
+    convert = ["-vf", "scale_cuda=format=p010le"] if on_gpu else ["-pix_fmt", "p010le"]
+    out = sibling(path, " klein")
     try:
-        _run(["-i", path, "-map", "0:v:0", "-map", "0:a?", *_av1(best), "-c:a", "copy", "-fps_mode", "passthrough",
-              "-movflags", "+faststart", out], job, info["duration"], (0.15, 1.0), "Verkleinere …")
+        run([*decode, "-i", path, "-map", "0:v:0", "-map", "0:a?", *convert, *av1(30), "-c:a", "copy", "-fps_mode", "passthrough",
+             "-movflags", "+faststart", out], job, info["duration"], (0.0, 1.0), "Verkleinere …")
         size = out.stat().st_size
         if size > info["size"] * 0.95:
             raise RuntimeError("Das Video ist schon so klein, wie es ohne sichtbaren Verlust geht.")
-        if abs(probe(out)["duration"] - info["duration"]) > 0.5:  # danach darf das Original gelöscht werden
-            raise RuntimeError("Das verkleinerte Video ist unvollständig. Das Original ist unverändert.")
+        new = probe(out)
+        if abs(new["duration"] - info["duration"]) > 0.5 or new["audio"] != info["audio"] or abs(new["frames"] - info["frames"]) > 2:
+            raise RuntimeError("Das verkleinerte Video ist unvollständig. Das Original ist unverändert.")  # danach darf es gelöscht werden
     except BaseException:
         out.unlink(missing_ok=True)
         raise
-    return {"path": out, "before": info["size"], "after": size, "quality": score}
+    return {"path": out, "before": info["size"], "after": size}
 
 
 def short_layout(width, height):
@@ -130,8 +120,14 @@ def short_layout(width, height):
     return min(960, round(1080 * height / width / 2) * 2)
 
 
+def separate(count):
+    """Nummern der einzelnen Tonspuren. Bei dreien ist die erste die Mischung der anderen, ältere Aufnahmen haben keine."""
+    return [1, 2] if count == 3 else list(range(count))
+
+
 def _mix(count):
-    return f"[0:a:0][0:a:1]amix=inputs=2:normalize=0:duration=longest,alimiter=limit=0.95:level=0[a]" if count > 1 else ""
+    """Mischung für ältere Aufnahmen mit zwei getrennten Spuren, sonst enthält schon die erste alles."""
+    return f"[0:a:0][0:a:1]{MIX}[a]" if count == 2 else ""
 
 
 def make_short(path, start, end, job):
@@ -146,10 +142,10 @@ def make_short(path, start, end, job):
              f"[t][b]vstack,fps={min(60, round(info['fps']) or 60)},"
              f"scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[v]")
     mix = _mix(info["audio"])
-    audio = ["-map", "[a]"] if mix else ["-map", "0:a?"]
-    out = _sibling(path, " Short")
+    audio = ["-map", "[a]"] if mix else ["-map", "0:a:0?"]
+    out = sibling(path, " Short")
     try:
-        _run(["-ss", f"{start:.3f}", "-i", path, "-t", f"{length:.3f}", "-filter_complex", graph + (";" + mix if mix else ""),
+        run(["-ss", f"{start:.3f}", "-i", path, "-t", f"{length:.3f}", "-filter_complex", graph + (";" + mix if mix else ""),
               "-map", "[v]", *audio, "-c:v", "h264_nvenc", "-preset", "p6", "-rc", "vbr", "-cq", "18", "-b:v", "0",
               "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
               "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", out],
@@ -161,16 +157,16 @@ def make_short(path, start, end, job):
 
 
 def for_upload(path, job):
-    """YouTube spielt nur die erste Tonspur ab. Bei zwei Spuren entsteht deshalb eine Mischfassung (Bild unverändert).
+    """YouTube spielt nur die erste Tonspur ab. Ältere Aufnahmen mit zwei Spuren werden deshalb gemischt (Bild unverändert).
 
     Liefert (Pfad, ist_temporär).
     """
     info = probe(path)
-    if info["audio"] < 2:
+    if info["audio"] != 2:
         return Path(path), False
     out = Path(path).with_name(f".upload-{Path(path).stem}.mp4")
     try:
-        _run(["-i", path, "-filter_complex", _mix(2), "-map", "0:v:0", "-map", "[a]", "-c:v", "copy",
+        run(["-i", path, "-filter_complex", _mix(2), "-map", "0:v:0", "-map", "[a]", "-c:v", "copy",
               "-c:a", "aac", "-b:a", "256k", out], job, info["duration"], (0.0, 0.1), "Mische Ton und Mikro …")
     except BaseException:
         out.unlink(missing_ok=True)

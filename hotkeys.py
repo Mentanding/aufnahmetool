@@ -25,7 +25,7 @@ kernel32.GetModuleHandleW.restype = wintypes.HMODULE
 ALT, CTRL, SHIFT, WIN = 1, 2, 4, 8
 MOD_NAMES = [(CTRL, "Strg"), (ALT, "Alt"), (SHIFT, "Shift"), (WIN, "Win")]
 MOD_KEYS = {0x10, 0x11, 0x12, 0x5B, 0x5C, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5}
-ESC, PRINT, BACKSPACE = 0x1B, 0x2C, 0x08
+ESC, PRINT, BACKSPACE, SPACE, DELETE = 0x1B, 0x2C, 0x08, 0x20, 0x2E
 KEY_NAMES = {0x08: "Rück", 0x09: "Tab", 0x0D: "Enter", 0x13: "Pause", 0x20: "Leertaste", 0x21: "Bild auf", 0x22: "Bild ab",
              0x23: "Ende", 0x24: "Pos1", 0x25: "Links", 0x26: "Hoch", 0x27: "Rechts", 0x28: "Runter", PRINT: "Druck",
              0x2D: "Einfg", 0x2E: "Entf", 0x6A: "Num *", 0x6B: "Num +", 0x6D: "Num -", 0x6E: "Num ,", 0x6F: "Num /",
@@ -62,12 +62,14 @@ def _mods():
 class Hotkeys(QObject):
     triggered = Signal(str)   # Name des Shortcuts
     picked = Signal(int)      # 1, 2, 3 oder 0 (Esc), nur solange picking True ist
+    quick_pressed = Signal(str)  # Taste einer Meldung gedrückt, "" = etwas anderes getippt
     recorded = Signal(object)  # (mods, vk) beim Festlegen eines neuen Shortcuts, None bei Esc
 
     def __init__(self):
         super().__init__()
         self.picking = False
         self.recording = False
+        self.quick = {}       # {vk: Name}: gilt nur für den nächsten Tastendruck
         self._bindings = []   # [(name, mods, vk)]
         self._held = {}
         self._ready = threading.Event()
@@ -108,7 +110,13 @@ class Hotkeys(QObject):
             self.recorded.emit(None if vk == ESC and not mods else (mods, vk))
         elif self.picking and vk in PICK_KEYS:
             self.picked.emit(PICK_KEYS[vk])
+        elif self.quick and not mods and vk in self.quick:
+            name, self.quick = self.quick[vk], {}
+            self.quick_pressed.emit(name)
         else:
+            if self.quick:  # der Nutzer tippt woanders weiter: Tasten sofort wieder freigeben
+                self.quick = {}
+                self.quick_pressed.emit("")
             name = next((n for n, m, v in self._bindings if v == vk and m == mods), None)
             if name is None:
                 return False
