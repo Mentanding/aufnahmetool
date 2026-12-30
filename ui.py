@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (QButtonGroup, QComboBox, QDateTimeEdit, QDialog, 
 import audio
 import media
 import youtube
-from settings import FOLDER as settings_folder
+from settings import FOLDER as settings_folder, project_of
 from capture import NO_WINDOW, tool
 from cards import KeyPicture, SpotPicker, Tile
 from hotkeys import BACKSPACE, label, labels
@@ -70,7 +70,7 @@ QComboBox:hover { border-color: #363c49; }
 QComboBox QAbstractItemView { background: #181b21; border: 1px solid #292d37; selection-background-color: #1b3557; outline: none; }
 QTabWidget::pane { border: none; }
 QTabWidget::tab-bar { alignment: center; }
-QTabBar::tab { background: transparent; color: #8b92a1; padding: 7px 18px; border-radius: 9px; margin: 2px; font-weight: 600; }
+QTabBar::tab { background: transparent; color: #8b92a1; padding: 7px 13px; border-radius: 9px; margin: 2px; font-weight: 600; }
 QTabBar::tab:hover { color: white; }
 QTabBar::tab:selected { color: white; background: #23272f; }
 QListWidget { background: transparent; border: none; outline: none; }
@@ -401,8 +401,9 @@ class Toast(QWidget):
     place = "unten mitte"
     seconds = 15  # 0 = bleibt stehen, bis man sie schließt
 
-    def __init__(self, title, text="", image=None, buttons=(), on_click=None, question=False):
-        """question: bleibt stehen, bis sie beantwortet ist; neue Meldungen erscheinen dann daneben statt an ihrer Stelle."""
+    def __init__(self, title, text="", image=None, buttons=(), on_click=None, question=False, first=None):
+        """question: bleibt stehen, bis sie beantwortet ist; neue Meldungen erscheinen dann daneben statt an ihrer Stelle.
+        first: wichtigster Knopf (Name, Aktion, Taste) in einer eigenen Zeile."""
         super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool | Qt.WindowType.WindowStaysOnTopHint)
         Toast.questions = [t for t in Toast.questions if t.isVisible() and not t.leaving]
         if question:
@@ -434,6 +435,11 @@ class Toast(QWidget):
         row.addLayout(words, 1)
         row.addWidget(QPushButton("✕", objectName="flat", clicked=self.dismiss), 0, Qt.AlignmentFlag.AlignTop)
         outer.addLayout(row)
+        if first:
+            b = key_button(first[0], first[2], name="primary", clicked=lambda: (self.dismiss(), first[1]()))
+            for cap in b.findChildren(QLabel, "cap"):
+                cap.setProperty("immer", True)
+            outer.addWidget(b)
         if buttons:
             line = QHBoxLayout()
             line.setSpacing(6)
@@ -490,7 +496,7 @@ class Toast(QWidget):
     def release_keys(self):
         """Die Tasten auf den Knöpfen gelten nicht mehr."""
         for cap in self.findChildren(QLabel, "cap"):
-            cap.setEnabled(False)
+            cap.setEnabled(bool(cap.property("immer")))
 
     def enterEvent(self, _):
         self.countdown.pause()
@@ -1439,7 +1445,8 @@ class MainWindow(QWidget):
             self.record.setProperty("running", running)
             self.record.style().unpolish(self.record)
             self.record.style().polish(self.record)
-        name = "ganzer Bildschirm" if not active or whole and not running else f"{active.app} – {active.title}"
+        name = "ganzer Bildschirm" if not active or whole and not running else (
+            f"{project_of(s, active.title) or active.app} – {active.title}")
         line = f"{'Nimmt auf' if running else 'Erkannt'}: {name}"
         self.active.setText(self.active.fontMetrics().elidedText(line, Qt.TextElideMode.ElideRight, 390))
         for button, on, word, key in ((self.sound, s["sound"], "Ton", "key_sound"), (self.mic, s["mic_on"], "Mikro", "key_mic")):
@@ -1468,7 +1475,11 @@ class MainWindow(QWidget):
         inner = QVBoxLayout(self.video_buttons)
         inner.setContentsMargins(0, 0, 0, 0)
         inner.setSpacing(7)
-        inner.addWidget(QPushButton("Öffnen und bearbeiten", objectName="primary", clicked=lambda: self._act("edit")))
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        row.addWidget(QPushButton("Öffnen und bearbeiten", objectName="primary", clicked=lambda: self._act("edit")), 3)
+        row.addWidget(QPushButton("Aufgabe schreiben", clicked=lambda: self._act("note"), toolTip="Beschreibung dazu, dann in die Aufgabenliste"), 2)
+        inner.addLayout(row)
         row = QHBoxLayout()
         row.setSpacing(6)
         for text, action, tip in (("YouTube", "youtube", "Auf YouTube hochladen"), ("Short", "short", "Short erstellen"),
@@ -1616,7 +1627,8 @@ class MainWindow(QWidget):
 
         head("Shortcuts", "Taste anklicken, dann die neue drücken. ⌫ entfernt sie.")
         for text, key, kind in (("Fenster aufnehmen", "key_record", "fenster"), ("Bildschirm aufnehmen", "key_screen", "bildschirm"),
-                                ("Ton stumm", "key_sound", "sound"), ("Mikro stumm", "key_mic", "mic"), ("Screenshot", "key_snip", "snip")):
+                                ("Ton stumm", "key_sound", "sound"), ("Mikro stumm", "key_mic", "mic"), ("Screenshot", "key_snip", "snip"),
+                                ("Aufgabe schreiben", "key_note", "note")):
             fields = QWidget()
             both = QHBoxLayout(fields)
             both.setContentsMargins(0, 0, 0, 0)
@@ -1661,7 +1673,7 @@ class MainWindow(QWidget):
         pair(self.hint, QWidget())
 
         head("Speicherorte")
-        for text, key, icon in (("Videos", "video_dir", "\ue714"), ("Screenshots", "picture_dir", "\ue722")):
+        for text, key, icon in (("Videos", "video_dir", "\ue714"), ("Screenshots", "picture_dir", "\ue722"), ("Aufgaben", "task_dir", "\ue70b")):
             where = QLabel()
             self._show_folder(where, text, key)
             b = QPushButton("Ändern …")

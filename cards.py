@@ -402,6 +402,9 @@ class KeyPicture(QWidget):
         font.setPixelSize(17)
         p.setFont(font)
         p.setPen(QColor("white"))
+        if self.kind == "note":
+            p.drawText(QRectF(0, 0, 46, 32), CENTER, "\ue70b")
+            return
         p.drawText(QRectF(3, 0, 26, 32), CENTER, {"sound": "\ue767", "mic": "\ue720"}[self.kind])
         p.setPen(QPen(RED, 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))  # die Taste schaltet stumm
         p.drawLine(QPointF(31, 12), QPointF(39, 20))

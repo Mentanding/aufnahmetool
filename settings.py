@@ -1,6 +1,7 @@
 """Einstellungen als JSON unter %APPDATA%\\Aufnahmetool."""
 import json
 import os
+import re
 import sys
 import winreg
 from pathlib import Path
@@ -27,14 +28,18 @@ def _shadowplay_folder():
 
 def load():
     pictures = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.PicturesLocation)
+    movies = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.MoviesLocation)
     data = {
         "source": "fenster", "chrome": "bild", "fps": 60,
         "sound": True, "mic_on": True, "beep": True, "snip_beep": True, "frame": True, "auto_compress": True, "mic": "auto",
         "corner": "oben rechts", "toast_place": "unten mitte", "toast_seconds": 15, "tray_hint": True, "start_hidden": True,
         "autostart": None,  # None = noch nicht gefragt
         "video_dir": _shadowplay_folder(), "picture_dir": str(Path(pictures) / "Aufnahmetool"),
+        "task_dir": str(Path(movies) / "Aufgaben"),
+        "projects": {},  # Teil eines Fenstertitels -> Projekt, damit Spiele und Webseiten erkannt werden
         # je Funktion bis zu zwei Shortcuts
         "key_record": [[CTRL, 0x78], None], "key_screen": [[CTRL, 0x77], None], "key_sound": [[CTRL, 0x79], None], "key_mic": [[CTRL, 0x7A], None], "key_snip": [None, None],
+        "key_note": [[CTRL, 0x76], None],
         "two_keys": True,  # key_record nimmt immer das Fenster, key_screen immer den ganzen Bildschirm
         "replace_snipping": True, "snip_mode": 0, "snip_level": 0,
         "privacy": "private", "category": "Gaming",
@@ -44,7 +49,7 @@ def load():
         data.update({k: v for k, v in saved.items() if k in data})
     except (OSError, ValueError):
         pass
-    for key in ("key_record", "key_screen", "key_sound", "key_mic", "key_snip"):
+    for key in ("key_record", "key_screen", "key_sound", "key_mic", "key_snip", "key_note"):
         if not data[key] or isinstance(data[key][0], int):  # früher gab es nur einen Shortcut je Funktion
             data[key] = [data[key], None]
     return data
@@ -55,6 +60,17 @@ def save(data):
     tmp = FILE.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), "utf-8")
     tmp.replace(FILE)
+
+
+def window_name(title):
+    """Fenstertitel ohne den Namen des Browsers und ohne Zähler wie „(3)“."""
+    title = re.sub(r"\s[-–—]\s(Google Chrome|Mozilla Firefox|Microsoft\S* Edge).*$", "", title)
+    return re.sub(r"^\(\d+\)\s*", "", title).strip()
+
+
+def project_of(data, title):
+    """Das Projekt, zu dem ein Fenster gehört, sonst leer."""
+    return next((name for part, name in data["projects"].items() if re.search(rf"(?<!\w){re.escape(part)}(?!\w)", title, re.I)), "")
 
 
 def set_autostart(on):

@@ -20,13 +20,14 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 import capture
 import media
 import settings as store
+import tasks
 import ui
 import videoeditor
 import youtube
 from capture import Recorder
 from cards import picture
 from editor import Editor
-from hotkeys import DELETE, PRINT, SHIFT, SPACE, WIN, Hotkeys
+from hotkeys import DELETE, PRINT, SHIFT, SPACE, WIN, Hotkeys, label
 from snip import SnipOverlay, copy_image, save_original
 
 NAME = "Aufnahmetool"
@@ -79,6 +80,14 @@ class App(QObject):
         self.jobs = set()
         self.editors = set()
         self.dialogs = set()    # offene Dialoge
+        self.titles = {}        # Aufnahme oder Screenshot -> Titel des Fensters darauf
+        self.recorded_title = ""
+        self.last = None        # letzte Aufnahme oder letzter Screenshot, zu dem noch keine Aufgabe gehört
+        self.note_next = False  # nach dem Speichern gleich die Aufgabe schreiben
+        self.note = None
+        self.tasks = tasks.TaskPage(self.settings, self._note_key)
+        self.tasks.new_clicked.connect(lambda: self.write_task(None))
+        self.window.tabs.insertTab(2, self.tasks, "Aufgaben")
 
         self.keys.triggered.connect(self._hotkey)
         self.keys.quick_pressed.connect(self._quick)
@@ -189,7 +198,7 @@ class App(QObject):
         if s["autostart"] is not None:
             store.set_autostart(s["autostart"])
         ui.Toast.place, ui.Toast.seconds = s["toast_place"], s["toast_seconds"]
-        bindings = [(name, combo) for name in ("record", "sound", "mic", "snip") for combo in s[f"key_{name}"]]
+        bindings = [(name, combo) for name in ("record", "sound", "mic", "snip", "note") for combo in s[f"key_{name}"]]
         if s["two_keys"]:
             bindings += [("screen", combo) for combo in s["key_screen"]]
         if s["replace_snipping"]:
@@ -209,6 +218,8 @@ class App(QObject):
             self.toggle(None, "bildschirm")
         elif name == "snip":
             self.snipper.start()
+        elif name == "note":
+            self._note_hotkey()
         else:
             key = {"sound": "sound", "mic": "mic_on"}[name]
             self.settings[key] = not self.settings[key]
@@ -244,6 +255,8 @@ class App(QObject):
             self._error("Aufnahme starten", str(e))
             self._hold(False)
             return
+        front = window or self.active
+        self.recorded_title = front.title if front else ""
         self.badge.begin(self._badge_area(), s["corner"])
         self.tray_record.setText("Aufnahme stoppen")
         self.timer.setInterval(50)  # Größenwechsel wie F11 schnell bemerken
@@ -312,7 +325,7 @@ class App(QObject):
         self._tick()
 
     def _saved(self):
-        self.saving = False
+        self.saving = self.note_next = False
         self._tick()
         if self.quitting:
             self.quit()
@@ -321,10 +334,15 @@ class App(QObject):
 
     def _recorded(self, path):
         self.window.refresh_videos()
+        self.last = path
+        self.titles[path] = self.recorded_title
+        if self.note_next:
+            self.write_task(path)
+            return
         info = media.probe(path)
         self.toast = ui.Toast("Aufnahme gespeichert",
                               f"{path.name}\n{ui.clock(info['duration'])}  ·  {ui.human_size(info['size'])}",
-                              ui.frame_at(path), on_click=lambda: self.video_action("edit", str(path)),
+                              ui.frame_at(path), on_click=lambda: self.video_action("edit", str(path)), first=self._note_button(path),
                               buttons=[(text, lambda a=a: self.video_action(a, str(path))) for text, a in
                                        (("Bearbeiten", "edit"), ("YouTube", "youtube"), ("Short", "short"), ("Ordner", "folder"))])
 
@@ -370,6 +388,8 @@ class App(QObject):
             self.show_window()
         elif action == "folder":
             ui.show_in_folder(path)
+        elif action == "note":
+            self.write_task(Path(path))
         elif action == "compress":
             self.run_job("Verkleinern", lambda job: media.compress(path, job), lambda r: self._compressed(path, r))
         elif action == "youtube":
@@ -378,11 +398,13 @@ class App(QObject):
     def _save_edit(self, path, project, replace):
         short = bool(project.short)
         job = self.run_job("Short" if short else "Bearbeiten", lambda job: videoeditor.export(path, project, replace, job),
-                           self._short_done if short else self._edit_done)
+                           self._short_done if short else lambda out: self._edit_done(out, path))
         self._watch("Short wird erstellt" if short else "Video wird erstellt", job)
 
-    def _edit_done(self, path):
+    def _edit_done(self, path, source):
         self.window.refresh_videos()
+        self.last = path
+        self.titles[path] = self.titles.get(Path(source), "")
         info = media.probe(path)
         self.toast = ui.Toast("Bearbeitetes Video gespeichert", f"{path.name}\n{ui.clock(info['duration'])}  ·  {ui.human_size(info['size'])}",
                               ui.frame_at(path), on_click=lambda: ui.open_path(path),
@@ -482,9 +504,12 @@ class App(QObject):
         except OSError as e:
             self._error("Screenshot speichern", str(e))
             return
+        front = capture.foreground_window() or self.active
+        self.titles[path] = front.title if front and app in (front.app, "Ausschnitt", "Bildschirm") else ""
         self._picture_toast("Screenshot", path, image, copied)
 
     def _picture_toast(self, title, path, image, copied):
+        self.last = path
         state = "✓ In der Zwischenablage, einfügen mit Strg+V" if copied else "✗ Nicht in der Zwischenablage! Ein anderes Programm blockiert sie."
         actions = [("Bearbeiten", lambda: self.edit(path), "Leertaste"), ("Löschen", lambda: self._delete_picture(path), "Entf"),
                    ("Ordner", lambda: ui.show_in_folder(path), "P")]
@@ -492,7 +517,7 @@ class App(QObject):
         if not copied:
             buttons.insert(0, ("Nochmal kopieren", lambda: self._picture_toast(title, path, image, copy_image(image))))
         self.toast = self.quick_toast = ui.Toast(f"{title}  ·  {image.width()} × {image.height()}", state, image, buttons,
-                                                 on_click=lambda: self.edit(path))
+                                                 on_click=lambda: self.edit(path), first=self._note_button(path))
         self.quick = {key: action for key, (_, action, _) in zip("edp", actions)}
         ctypes.windll.user32.GetAsyncKeyState(1)  # frühere Klicks vergessen
         self.keys.quick = {SPACE: "e", DELETE: "d", 0x50: "p"}
@@ -531,8 +556,69 @@ class App(QObject):
         ui.dark_title(editor)
         self.editors.add(editor)
         editor.destroyed.connect(lambda: self.editors.discard(editor))
-        editor.finished.connect(lambda out, ok: self._picture_toast("Bearbeitet", out, QImage(str(out)), ok))
+
+        def finished(out, copied):
+            self.titles[Path(out)] = self.titles.get(Path(path), "")
+            self._picture_toast("Bearbeitet", out, QImage(str(out)), copied)
+
+        editor.finished.connect(finished)
         ui.bring_front(editor)
+
+    # --- Aufgaben
+
+    def _note_key(self):
+        return label(next((c for c in self.settings["key_note"] if c), None))
+
+    def _note_button(self, path):
+        """Knopf in der Meldung, wenn die Aufnahme aus einem bekannten Spiel oder Projekt stammt."""
+        project = store.project_of(self.settings, self.titles.get(path, ""))
+        key = self._note_key() if any(self.settings["key_note"]) else ""
+        return project and (f"Aufgabe für {project} schreiben", lambda: self.write_task(path), key)
+
+    def _note_hotkey(self):
+        """Aufgabe zur letzten Aufnahme. Läuft noch eine, wird sie erst beendet."""
+        if self.recorder or self.saving:
+            self.note_next = True
+            if self.recorder:
+                self.stop()
+        elif not self.starting:
+            self.write_task(self.last if self.last and self.last.exists() else None)
+
+    def write_task(self, media, text=""):
+        """Öffnet das Fenster zum Aufschreiben. Das Projekt ergibt sich aus dem aufgenommenen Fenster."""
+        if self.note:
+            ui.bring_front(self.note)
+            return
+        if ui.Toast.current and ui.Toast.current.isVisible():
+            ui.Toast.current.dismiss()
+        title = store.window_name(self.titles.get(media, ""))
+        known = {t.name for t in Path(self.settings["task_dir"]).glob("*") if t.is_dir()} | set(self.settings["projects"].values())
+        project = store.project_of(self.settings, title)
+        if not project and media and media.suffix == ".mp4" and media.parent.name != "Chrome":
+            project = media.parent.name
+        if not project and not title:  # unbekannt, woher: vermutlich geht es am selben Projekt weiter
+            project = next((t.project for t in tasks.read_all(self.settings["task_dir"])), "")
+        self.note = tasks.NoteWindow(media, project, known, text=text)
+        self.note.destroyed.connect(lambda: setattr(self, "note", None))
+        self.note.saved.connect(lambda media, kind, text, name: self._save_task(media, kind, text, name, title, project))
+
+    def _save_task(self, media, kind, text, name, title, guessed):
+        if title and name and name != guessed:  # beim nächsten Mal von selbst erkennen
+            self.settings["projects"][title] = name
+            store.save(self.settings)
+        if media and media == self.last:
+            self.last = None
+        self.run_job("Aufgabe", lambda job: tasks.create(self.settings["task_dir"], media, kind, text, name, title), self._task_saved,
+                     lambda error: (self._error("Aufgabe speichern", error), self.write_task(media, text)))
+
+    def _task_saved(self, folder):
+        self.window.refresh_videos()
+        self.tasks.refresh()
+        task = tasks.read(folder)
+        show = lambda: (self.window.tabs.setCurrentWidget(self.tasks), self.show_window())
+        self.toast = ui.Toast("Aufgabe gespeichert", f"{task.kind}: {task.title}", on_click=show,
+                              buttons=[("Für Claude kopieren", lambda: self.tasks.copy([task])), ("Alle Aufgaben", show),
+                                       ("Ordner", lambda: ui.show_in_folder(folder / tasks.NOTE))])
 
     # --- Programm
 

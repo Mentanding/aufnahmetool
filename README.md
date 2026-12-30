@@ -13,7 +13,7 @@ Die Bilder zeigen die echte Oberfläche mit Beispielinhalten.
 
 ## Inhalt
 
-[Voraussetzungen](#voraussetzungen) · [Installation](#installation) · [Shortcuts](#shortcuts) · [Aufnehmen](#aufnehmen) · [Screenshots](#screenshots) · [Bild bearbeiten](#bild-bearbeiten) · [Videos bearbeiten](#videos-bearbeiten) · [Videos verkleinern](#videos-verkleinern) · [Short erstellen](#short-erstellen) · [YouTube](#auf-youtube-hochladen) · [Einstellungen](#einstellungen) · [Datenschutz](#datenschutz) · [Technik](#so-funktioniert-es) · [Grenzen](#bekannte-grenzen)
+[Voraussetzungen](#voraussetzungen) · [Installation](#installation) · [Shortcuts](#shortcuts) · [Aufnehmen](#aufnehmen) · [Screenshots](#screenshots) · [Aufgaben](#aufgaben) · [Bild bearbeiten](#bild-bearbeiten) · [Videos bearbeiten](#videos-bearbeiten) · [Videos verkleinern](#videos-verkleinern) · [Short erstellen](#short-erstellen) · [YouTube](#auf-youtube-hochladen) · [Einstellungen](#einstellungen) · [Datenschutz](#datenschutz) · [Technik](#so-funktioniert-es) · [Grenzen](#bekannte-grenzen)
 
 ## Voraussetzungen
 
@@ -50,6 +50,7 @@ Das Ergebnis liegt in `dist\Aufnahmetool\Aufnahmetool.exe`. Läuft das Programm 
 | Strg+F8 | Ganzen Bildschirm aufnehmen, noch einmal stoppt |
 | Strg+F10 | Computer-Ton stumm, auch während der Aufnahme |
 | Strg+F11 | Mikro stumm, auch während der Aufnahme |
+| Strg+F7 | Aufgabe zur letzten Aufnahme oder zum letzten Screenshot schreiben |
 | Win+Shift+S oder Druck | Screenshot (ersetzt das Snipping-Tool von Windows, abschaltbar) |
 
 Jede Funktion kann bis zu zwei eigene Shortcuts haben. In den Einstellungen den Shortcut anklicken und die neuen Tasten drücken. Rücktaste entfernt ihn, Esc bricht ab.
@@ -110,6 +111,26 @@ Esc oder Rechtsklick bricht ab. Beim nächsten Mal startet der Screenshot gleich
 Zur Meldung nach dem Screenshot gibt es Tasten: **Leertaste** bearbeitet, **Entf** verschiebt das Bild in den Papierkorb, **P** zeigt es im Ordner. Sie gelten nur, bis du etwas anderes tippst oder woanders hinklickst.
 
 Jedes Bild landet in der Zwischenablage und als PNG unter `Bilder\Aufnahmetool`. Das Programm prüft, ob es wirklich in der Zwischenablage angekommen ist, und sagt Bescheid, falls nicht.
+
+## Aufgaben
+
+Eine Todo-Liste mit Videos und Bildern, zum Beispiel für Fehler in einem Spiel, an dem du gerade baust.
+
+1. Aufnehmen oder einen Screenshot machen.
+2. **Strg+F7** drücken. Läuft die Aufnahme noch, stoppt sie dabei.
+3. Aufschreiben, was zu tun ist, und mit **Strg+Enter** speichern.
+
+<img src="docs/bilder/aufgabe-schreiben.png" width="640" alt="Aufgabe zur Aufnahme schreiben">
+
+Die erste Zeile wird der Titel. Ob es ein Bug, eine Änderung oder eine Anpassung ist, erkennt das Programm an deinen Worten, ein Klick stellt es um.
+
+<img src="docs/bilder/aufgaben.png" width="330" alt="Seite Aufgaben">
+
+**Projekt.** Trägst du zu einem Spiel oder einer Webseite einmal ein Projekt ein, erkennt das Programm es beim nächsten Mal am Fenstertitel, auch im Browser. Die Meldung nach der Aufnahme zeigt dann gleich einen Knopf dafür.
+
+**Ablage.** Jede Aufgabe bekommt unter `Videos\Aufgaben\Projekt` einen eigenen Ordner. Darin liegen das Video oder Bild und eine `aufgabe.md` mit dem Text. Die Aufnahme wird dorthin verschoben, nicht kopiert.
+
+**Weitergeben.** „Für Claude kopieren“ legt den Auftrag mit den Ordnern in die Zwischenablage. Steht in der `aufgabe.md` „Status: erledigt“, wandert die Aufgabe in der Liste von selbst unter „Erledigt“.
 
 ## Bild bearbeiten
 
@@ -195,7 +216,7 @@ Jede Einstellung zeigt ein Bild, was sie bewirkt. Liegt die Maus darauf, spielt 
 - Kleine Dateien
 - Platz und Dauer der Meldungen, auf Wunsch bis man sie schließt
 - Mit Windows starten
-- Speicherorte für Videos und Screenshots
+- Speicherorte für Videos, Screenshots und Aufgaben
 - YouTube an- und abmelden
 
 Schließt du das Fenster, läuft das Programm neben der Uhr weiter, sonst gäbe es keine Shortcuts mehr. Ein Doppelklick auf das Symbol öffnet es, Rechtsklick → „Beenden“ schließt es ganz.
@@ -229,6 +250,7 @@ Beim allerersten Start geht das Menü von selbst auf. Danach startet das Program
 | `media.py` | Verkleinern, Shorts, Ton mischen |
 | `snip.py` | Screenshots und Zwischenablage |
 | `editor.py` | Bildbearbeitung |
+| `tasks.py` | Aufgabenliste |
 | `hotkeys.py` | Shortcuts |
 | `youtube.py` | Anmeldung und Upload |
 | `settings.py` | Einstellungen laden und speichern |
