@@ -1,6 +1,7 @@
 """Einstellungen als JSON unter %APPDATA%\\Aufnahmetool."""
 import json
 import os
+import sys
 import winreg
 from pathlib import Path
 
@@ -30,6 +31,7 @@ def load():
         "source": "fenster", "chrome": "bild", "fps": 60,
         "sound": True, "mic_on": True, "beep": True, "snip_beep": True, "frame": True, "auto_compress": True, "mic": "auto",
         "corner": "oben rechts", "toast_place": "unten mitte", "toast_seconds": 15, "tray_hint": True, "start_hidden": True,
+        "autostart": None,  # None = noch nicht gefragt
         "video_dir": _shadowplay_folder(), "picture_dir": str(Path(pictures) / "Aufnahmetool"),
         # je Funktion bis zu zwei Shortcuts
         "key_record": [[CTRL, 0x78], None], "key_screen": [[CTRL, 0x77], None], "key_sound": [[CTRL, 0x79], None], "key_mic": [[CTRL, 0x7A], None], "key_snip": [None, None],
@@ -53,3 +55,19 @@ def save(data):
     tmp = FILE.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), "utf-8")
     tmp.replace(FILE)
+
+
+def set_autostart(on):
+    """Trägt das Programm beim Benutzer in den Windows-Start ein oder aus. Es startet dann still, nur als Symbol neben der Uhr."""
+    if getattr(sys, "frozen", False):
+        command = f'"{sys.executable}" --hintergrund'
+    else:
+        command = f'"{sys.executable.replace("python.exe", "pythonw.exe")}" "{Path(__file__).with_name("main.py")}" --hintergrund'
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run") as key:
+        if on:
+            winreg.SetValueEx(key, "Aufnahmetool", 0, winreg.REG_SZ, command)
+        else:
+            try:
+                winreg.DeleteValue(key, "Aufnahmetool")
+            except FileNotFoundError:
+                pass

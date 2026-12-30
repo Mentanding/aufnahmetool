@@ -1,6 +1,6 @@
 """Einstellungen als Bilder: Jede Kachel zeigt, was sie bewirkt, und spielt es vor, wenn die Maus darauf liegt."""
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtGui import QColor, QFont, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QAbstractButton, QButtonGroup, QWidget
 
 W, H = 160, 72  # Zeichenfläche der Bilder
@@ -202,8 +202,33 @@ def _hint(p, t, _):
     _dot(p, radius=3.2)
 
 
+def _autostart(p, t, _):
+    _desk(p)
+    for x, y in ((38, 18), (52, 18), (38, 32), (52, 32)):  # Windows fährt hoch …
+        _box(p, (x, y, 12.5, 12.5), "#5cc8ff", 1)
+    old = p.opacity()
+    p.setOpacity(old * t)
+    _arrow(p, 72, 31, 16 * t)  # … und bringt das Aufnahmetool mit
+    _dot(p, QPointF(108, 31), 7 + 6 * t)
+    _box(p, QRectF(103.5, 26.5, 9, 9), "white", 4.5)
+    _dot(p, radius=3.2)
+    _box(p, QRectF(DOT.x() - 7, DOT.y() - 7, 14, 14), None, 7, "white", 1.6)
+    p.setOpacity(old)
+
+
 PICTURES = {"two_keys": _two_keys, "replace_snipping": _replace, "frame": _frame, "auto_compress": _smaller, "beep": _record_sound,
-            "snip_beep": _snip_sound, "start_hidden": _hidden, "tray_hint": _hint}
+            "snip_beep": _snip_sound, "start_hidden": _hidden, "tray_hint": _hint, "autostart": _autostart}
+
+
+def picture(kind):
+    """Das Bild einer Kachel, zum Beispiel für eine Meldung."""
+    image = QImage(W * 3, H * 3, QImage.Format.Format_RGB32)
+    p = QPainter(image)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.scale(3, 3)
+    PICTURES[kind](p, 1.0, ("", ""))
+    p.end()
+    return image
 
 
 def _card(w, title, text, border, back, room=0):

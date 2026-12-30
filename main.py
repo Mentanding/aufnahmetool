@@ -24,6 +24,7 @@ import ui
 import videoeditor
 import youtube
 from capture import Recorder
+from cards import picture
 from editor import Editor
 from hotkeys import DELETE, PRINT, SHIFT, SPACE, WIN, Hotkeys
 from snip import SnipOverlay, copy_image, save_original
@@ -167,11 +168,26 @@ class App(QObject):
     def _no_tray_hint(self):
         self.window.hint.setChecked(False)
 
+    def ask_autostart(self):
+        """Fragt einmal, ob das Programm mit Windows starten soll. Ohne Antwort kommt die Frage beim nächsten Öffnen wieder."""
+        if self.settings["autostart"] is None:
+            self.question = ui.Toast("Mit Windows starten?", "Dann ist das Aufnahmetool nach dem Hochfahren sofort da. "
+                                     "Ändern kannst du das in den Einstellungen.", picture("autostart"), question=True,
+                                     buttons=[("Ja, mitstarten", lambda: self._autostart(True)), ("Nein", lambda: self._autostart(False))])
+            self.window.autostart.toggled.connect(self.question.dismiss)  # dort beantwortet
+
+    def _autostart(self, on):
+        self.settings["autostart"] = on
+        self.window.autostart.setChecked(on)
+        self._apply()
+
     # --- Einstellungen und Shortcuts
 
     def _apply(self):
         store.save(self.settings)
         s = self.settings
+        if s["autostart"] is not None:
+            store.set_autostart(s["autostart"])
         ui.Toast.place, ui.Toast.seconds = s["toast_place"], s["toast_seconds"]
         bindings = [(name, combo) for name in ("record", "sound", "mic", "snip") for combo in s[f"key_{name}"]]
         if s["two_keys"]:
@@ -565,7 +581,7 @@ def main():
     if "--hintergrund" not in sys.argv:
         if first or not tool_app.settings["start_hidden"]:
             tool_app.show_window()
-        QTimer.singleShot(900, lambda: tool_app._show_tray_hint("Das Aufnahmetool läuft"))
+        QTimer.singleShot(900, lambda: (tool_app._show_tray_hint("Das Aufnahmetool läuft"), tool_app.ask_autostart()))
     return app.exec()
 
 

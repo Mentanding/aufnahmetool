@@ -1759,7 +1759,7 @@ class MainWindow(QWidget):
             page.addLayout(row)
 
         def tile(key, title, text):
-            t = Tile(key, title, text, self.settings[key])
+            t = Tile(key, title, text, bool(self.settings[key]))
             t.toggled.connect(lambda on: (self._set(key, on), on and self.preview.emit(key)))
             return t
 
@@ -1810,7 +1810,9 @@ class MainWindow(QWidget):
              tile("snip_beep", "Screenshot-Ton", "Kurzer Ton, sobald das Bild gemacht ist."))
         head("Programmstart")
         self.hint = tile("tray_hint", "Hinweis zeigen", "Beim Start und Schließen siehst du kurz, wo das Symbol sitzt.")
-        pair(tile("start_hidden", "Still starten", "Nur das Symbol neben der Uhr. Doppelklick öffnet das Menü."), self.hint)
+        self.autostart = tile("autostart", "Mit Windows starten", "Nach dem Hochfahren sofort da, als Symbol neben der Uhr.")
+        pair(self.autostart, tile("start_hidden", "Still starten", "Nur das Symbol neben der Uhr. Doppelklick öffnet das Menü."))
+        pair(self.hint, QWidget())
 
         head("Speicherorte")
         for text, key, icon in (("Videos", "video_dir", "\ue714"), ("Screenshots", "picture_dir", "\ue722")):

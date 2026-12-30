@@ -40,7 +40,7 @@ Als eigenständiges Programm bauen, das danach ohne Python und mit eigenem ffmpe
 .venv\Scripts\python build.py
 ```
 
-Das Ergebnis liegt in `dist\Aufnahmetool\Aufnahmetool.exe`. Läuft das Programm gerade, baut `build.py dist_neu` in einen anderen Ordner. Mit `Aufnahmetool.exe --hintergrund` startet es ohne Fenster, praktisch für den Autostart.
+Das Ergebnis liegt in `dist\Aufnahmetool\Aufnahmetool.exe`. Läuft das Programm gerade, baut `build.py dist_neu` in einen anderen Ordner. Mit `Aufnahmetool.exe --hintergrund` startet es ohne Fenster, so ruft es auch Windows beim Hochfahren auf.
 
 ## Shortcuts
 
@@ -188,12 +188,17 @@ Jede Einstellung zeigt ein Bild, was sie bewirkt. Liegt die Maus darauf, spielt 
 - Töne bei Start und Ende der Aufnahme und beim Screenshot
 - Kleine Dateien
 - Platz und Dauer der Meldungen, auf Wunsch bis man sie schließt
+- Mit Windows starten
 - Speicherorte für Videos und Screenshots
 - YouTube an- und abmelden
 
 Schließt du das Fenster, läuft das Programm neben der Uhr weiter, sonst gäbe es keine Shortcuts mehr. Ein Doppelklick auf das Symbol öffnet es, Rechtsklick → „Beenden“ schließt es ganz.
 
 Beim allerersten Start geht das Menü von selbst auf. Danach startet das Programm nur als Symbol neben der Uhr, das lässt sich in den Einstellungen abschalten.
+
+**Mit Windows starten.** Beim ersten Öffnen fragt das Programm, ob es beim Hochfahren mitstarten soll. Es liegt dann still neben der Uhr, die Shortcuts gehen sofort. Ändern lässt sich das jederzeit in den Einstellungen unter „Mit Windows starten“. Verschiebst du den Programmordner, starte es dort einmal von Hand, dann stimmt der Eintrag wieder.
+
+<img src="docs/bilder/frage-autostart.png" width="390" alt="Frage, ob das Programm mit Windows starten soll">
 
 <img src="docs/bilder/hinweis-symbol.png" width="370" alt="Hinweis auf das Symbol neben der Uhr">
 
