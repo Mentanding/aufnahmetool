@@ -150,15 +150,21 @@ Gespeichert wird als neues Video oder anstelle des Originals.
 
 ## Short erstellen
 
-<img src="docs/bilder/short.png" width="600" alt="Short erstellen">
+<img src="docs/bilder/short.png" width="700" alt="Short im Videoeditor">
 
-Aus einem Bereich von höchstens 3 Minuten entsteht ein Hochkant-Video mit 1080 × 1920 Pixeln: oben das ganze Bild, darunter die vergrößerte Bildmitte. Die Vorschau zeigt schon die fertige Aufteilung.
+„Short“ öffnet das Video im Videoeditor. Schneiden, Zeichnen und Ton gehen wie sonst, daneben zeigt ein Handy das fertige Short. Heraus kommt ein Hochkant-Video mit 1080 × 1920 Pixeln und höchstens 3 Minuten.
+
+- **Ausschnitt:** Den Rahmen im Video oder das Bild im Handy ziehen. Das Mausrad macht ihn größer oder kleiner.
+- **Zwei Ansichten:** oben das ganze Bild, darunter ein großer Ausschnitt. Voreingestellt bei breiten Videos.
+- **Eine Ansicht:** ein Bild, das fast alles zeigt, der Rest wird unscharf gefüllt. Voreingestellt bei Videos, die nicht viel breiter als hoch sind.
 
 ## Auf YouTube hochladen
 
 <img src="docs/bilder/youtube-upload.png" width="700" alt="Formular zum Hochladen">
 
 Titel, Beschreibung, Tags, Sichtbarkeit, geplanter Termin, Kategorie, Kinder-Angabe und Vorschaubild gibst du direkt im Programm ein. Voreingestellt ist „Privat“. YouTube spielt nur die erste Tonspur. Bei älteren Aufnahmen mit zwei Spuren mischt das Programm Ton und Mikro deshalb vorher. Bricht die Verbindung ab, setzt der Upload fort.
+
+Hochkant-Videos bis 3 Minuten ordnet YouTube [von selbst als Short ein](https://support.google.com/youtube/answer/15424877?hl=de). Solange YouTube das Video noch verarbeitet, kann es in Studio unter „Videos“ stehen.
 
 ### Einmalig einrichten
 
@@ -183,7 +189,7 @@ Jede Einstellung zeigt ein Bild, was sie bewirkt. Liegt die Maus darauf, spielt 
 
 <img src="docs/bilder/einstellungen.png" width="380" alt="Seite Einstellungen">
 
-- Shortcuts, und ob das Snipping-Tool von Windows ersetzt wird
+- Shortcuts, und ob das Snipping-Tool von Windows ersetzt wird. Öffnet es sich doch einmal, etwa bei ausgelastetem PC, schließt das Programm es und zeigt die eigene Auswahl
 - Ecke für die Aufnahme-Anzeige, roter Rahmen
 - Töne bei Start und Ende der Aufnahme und beim Screenshot
 - Kleine Dateien

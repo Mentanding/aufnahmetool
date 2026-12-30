@@ -39,6 +39,7 @@ class Project:
     crop: tuple = None          # x, y, Breite, Höhe
     marks: list = field(default_factory=list)
     volumes: list = field(default_factory=list)  # je Tonspur, 0 = stumm, 1 = unverändert
+    short: tuple = None         # wird ein Short, siehe media.short_start
 
     def kept(self):
         return [(a, b) for a, b, keep in self.pieces if keep]
@@ -103,7 +104,7 @@ def export(path, project, replace, job):
         begin, end = 0.0, info["duration"]
     x, y, w, h = project.crop or (0, 0, info["width"], info["height"])
     x, y, w, h = (int(v) // 2 * 2 for v in (x, y, w, h))
-    out = path.with_name(f".{path.stem}.bearbeitet.mp4") if replace else media.sibling(path, " bearbeitet")
+    out = path.with_name(f".{path.stem}.bearbeitet.mp4") if replace else media.sibling(path, " Short" if project.short else " bearbeitet")
     with tempfile.TemporaryDirectory() as tmp:
         job.progress(0.0, "Zeichnungen werden vorbereitet")
         cut = [] if whole else ["-ss", f"{begin:.6f}", "-t", f"{end - begin:.6f}"]
@@ -128,7 +129,7 @@ def export(path, project, replace, job):
         else:
             graph += "[v]"
         if whole and not touched:
-            audio = ["-map", "0:a?", "-c:a", "copy"]
+            audio = ["-map", "0:a:0?" if project.short else "0:a?", "-c:a", "copy"]
         else:
             audio = ["-c:a", "aac", "-b:a", "192k"]
             for t, (i, v, _) in enumerate(tracks):
@@ -138,18 +139,22 @@ def export(path, project, replace, job):
                     for k, (a, b) in enumerate(pieces):
                         graph += f";[a{t}_{k}]atrim={a - begin:.6f}:{b - begin:.6f},asetpts=PTS-STARTPTS[pa{t}_{k}]"
                     graph += ";" + "".join(f"[pa{t}_{k}]" for k in range(n)) + f"concat=n={n}:v=0:a=1"
-                graph += f",asplit[s{t}][m{t}]" if len(tracks) > 1 else f"[s{t}]"
+                graph += f"[m{t}]" if project.short and len(tracks) > 1 else f",asplit[s{t}][m{t}]" if len(tracks) > 1 else f"[s{t}]"
             sounds = [(f"[s{t}]", name) for t, (*_, name) in enumerate(tracks)]
             if len(tracks) > 1:
                 graph += f";[m0][m1]{MIX}[alles]"
                 sounds.insert(0, ("[alles]", "Alles zusammen"))
-            for k, (source, name) in enumerate(sounds):
+            for k, (source, name) in enumerate(sounds[:1] if project.short else sounds):  # YouTube spielt nur die erste Spur
                 audio += ["-map", source, f"-metadata:s:a:{k}", f"title={name}", f"-metadata:s:a:{k}", f"handler_name={name}"]
         length = sum(b - a for a, b in pieces) if not whole else end
+        picture, codec = "[v]", media.av1(25)
+        if project.short:
+            graph += ";" + media.short_graph((x, y, w, h), project.short, info["fps"])
+            picture, codec = "[short]", media.SHORT_CODEC
         try:
-            media.run([*cmd, "-filter_complex", graph, "-map", "[v]", *audio, *media.av1(25), "-fps_mode", "passthrough",
+            media.run([*cmd, "-filter_complex", graph, "-map", picture, *audio, *codec, "-fps_mode", "passthrough",
                        "-movflags", "+faststart", out],
-                      job, length, (0.02, 0.99), "Video wird erstellt")
+                      job, length, (0.02, 0.99), "Short wird erstellt" if project.short else "Video wird erstellt")
             if abs(media.probe(out)["duration"] - length) > 0.5:
                 raise RuntimeError("Das bearbeitete Video ist unvollständig. Das Original ist unverändert.")
             if replace:
@@ -188,7 +193,7 @@ class Shots(QThread):
         self.proc = subprocess.Popen([tool("ffmpeg"), "-v", "error", "-nostdin", *only, *decode, "-i", str(self.path), "-an",
                                       "-vf", f"fps={1 / step:.6f}:start_time=0,{small}scale=out_color_matrix=bt601:out_range=pc,format=yuvj420p",
                                       "-c:v", "mjpeg", "-q:v", "4", "-f", "image2pipe", "-"],
-                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW | media.BELOW_NORMAL)
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
         rest = b""
         while data := self.proc.stdout.read1(1 << 18):
             *done, rest = (rest + data).split(b"\xff\xd9")  # Ende eines JPEGs
@@ -333,6 +338,8 @@ class Canvas(QWidget):
     picked = Signal(object)
     writing = Signal(bool)       # Textfeld offen
     stretch = Signal(object, int)  # Mausrad über einer Zeichnung
+    zoom = Signal(int)           # Mausrad über dem Ausschnitt fürs Short
+    painted = Signal()
 
     def __init__(self, project, size, now):
         super().__init__()
@@ -363,7 +370,25 @@ class Canvas(QWidget):
 
     def wheelEvent(self, e):
         self.mouse = e.position()
-        self.stretch.emit(self._over(), e.angleDelta().y())
+        if self.project.short and self.tool == "bereich":
+            self.zoom.emit(e.angleDelta().y())
+        else:
+            self.stretch.emit(self._over(), e.angleDelta().y())
+
+    # --- Ausschnitt fürs Short
+
+    def base(self):
+        return self.project.crop or (0, 0, *self.size_px)
+
+    def part(self):
+        """Der Teil des Videos, den man im Short verschieben kann."""
+        return QRectF(*media.short_plan(self.base(), self.project.short)[-1][0])
+
+    def set_part(self, center, width):
+        self.project.short = (self.project.short[0], center.x(), center.y(), width)
+        r = self.part()  # bleibt im Bild
+        self.project.short = (self.project.short[0], r.center().x(), r.center().y(), r.width())
+        self.update()
 
     def _view(self):
         w, h = self.size_px
@@ -396,7 +421,15 @@ class Canvas(QWidget):
             self._text_done()
             return
         pos, t = self._at(e.position()), self.now()
-        if self.tool == "bereich":
+        if self.tool == "bereich" and self.project.short:
+            self.changing.emit()
+            part = self.part()
+            edges = edges_at(part, self._at(e.position(), False), 10 / self._view()[1])
+            if not edges:  # daneben geklickt: dorthin holen
+                self.set_part(pos, part.width())
+                part = self.part()
+            self.grab = ("ausschnitt", pos, part, edges or (0, 0))
+        elif self.tool == "bereich":
             self.changing.emit()
             self.grab = ("bereich", pos, self.project.crop, self._crop_edges(self._at(e.position(), False)))
         elif self.tool == "wahl":
@@ -425,6 +458,13 @@ class Canvas(QWidget):
             d = pos - start
             if kind == "zeichnung":
                 self.selected.points = [(x + d.x(), y + d.y(), dt) for x, y, dt in old]
+            elif kind == "ausschnitt":
+                if edges == (0, 0):
+                    self.set_part(old.center() + d, old.width())
+                else:  # wächst und schrumpft um die Mitte
+                    away = pos - old.center()
+                    self.set_part(old.center(), old.width() * max(2 * abs(away.x()) / old.width() if edges[0] else 0,
+                                                                  2 * abs(away.y()) / old.height() if edges[1] else 0))
             else:
                 self.project.crop = drag_rect(pos, start, old, edges, self.size_px, self.shape, MIN_CROP)
             self.update()
@@ -433,7 +473,8 @@ class Canvas(QWidget):
             self.draft.points = self.draft.points[:None if self.draft.kind == "stift" else 1] + [point]
             self.update()
         else:
-            edges = self._crop_edges(self._at(e.position(), False)) if self.tool == "bereich" else None
+            at = self._at(e.position(), False)
+            edges = None if self.tool != "bereich" else edges_at(self.part(), at, 10 / self._view()[1]) if self.project.short else self._crop_edges(at)
             plain = {"wahl": Qt.CursorShape.ArrowCursor, "bereich": Qt.CursorShape.CrossCursor}.get(self.tool, Qt.CursorShape.BlankCursor)
             self.setCursor(edge_cursor(edges) if edges else plain)
             self.update()
@@ -498,6 +539,7 @@ class Canvas(QWidget):
             image = self.frame.toImage()
             self.image = image.scaled((view.size() * self.devicePixelRatioF()).toSize(), Qt.AspectRatioMode.IgnoreAspectRatio,
                                       Qt.TransformationMode.SmoothTransformation)
+        self.painted.emit()
         if self.image is not None:
             p.drawImage(view, self.image)
         p.save()
@@ -505,18 +547,21 @@ class Canvas(QWidget):
         p.translate(view.topLeft())
         p.scale(scale, scale)
         t = self.now()
-        for m in self.project.marks:
-            if m.start <= t < m.end:
-                draw(p, m, t)
-        if self.draft and self.draft.kind != "text":
-            draw(p, self.draft, math.inf)
+        self.draw_marks(p)
         m = self.selected
         if m and m.start <= t < m.end and self.tool == "wahl":
             p.setPen(QPen(QColor("#5aaaff"), 1.5 / scale, Qt.PenStyle.DashLine))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawRect(bounds(m))
         if self.project.crop:
-            draw_crop(p, QRectF(*self.project.crop), QRectF(0, 0, *self.size_px), scale, self.tool == "bereich")
+            draw_crop(p, QRectF(*self.project.crop), QRectF(0, 0, *self.size_px), scale, self.tool == "bereich" and not self.project.short)
+        if self.project.short:
+            if self.tool == "bereich":
+                draw_crop(p, self.part(), QRectF(*self.base()), scale, True)
+            else:
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(QColor(255, 255, 255, 150), 1.5 / scale, Qt.PenStyle.DashLine))
+                p.drawRect(self.part())
         p.restore()
         if self.mouse and self.tool not in ("wahl", "bereich") and not self.field.isVisible():
             draw_cursor(p, self.mouse, self.tool, self.color, self._px() * scale)
@@ -524,6 +569,114 @@ class Canvas(QWidget):
         if m:
             top = bounds(m)
             _pill(p, view.x() + top.center().x() * scale, view.y() + top.top() * scale - 4, f"↕  {_seconds(m.end - m.start)}", self.width())
+
+
+    def draw_marks(self, p):
+        t = self.now()
+        for m in self.project.marks:
+            if m.start <= t < m.end:
+                draw(p, m, t)
+        if self.draft and self.draft.kind != "text":
+            draw(p, self.draft, math.inf)
+
+
+# ---------------------------------------------------------------- Vorschau fürs Short
+
+class Phone(QWidget):
+    """Zeigt das Short schon so, wie es auf dem Handy aussieht. Ziehen verschiebt das Bild, das Mausrad ändert die Größe."""
+
+    def __init__(self, canvas):
+        super().__init__(cursor=Qt.CursorShape.SizeAllCursor)
+        self.canvas, self.grab = canvas, None
+        canvas.painted.connect(self.update)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
+        self.setFixedWidth(270)
+
+    def _screen(self):
+        h = min(self.height() - 14, (self.width() - 14) * 16 / 9)
+        return QRectF((self.width() - h * 9 / 16) / 2, (self.height() - h) / 2, h * 9 / 16, h)
+
+    def paintEvent(self, _):
+        c, project = self.canvas, self.canvas.project
+        if not project.short:
+            return
+        p = QPainter(self)
+        p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+        r = self._screen()
+        p.setPen(QPen(QColor("#4a5262"), 2))
+        p.setBrush(QColor("#050609"))
+        p.drawRoundedRect(r.adjusted(-6, -6, 6, 6), 20, 20)
+        shape = QPainterPath()
+        shape.addRoundedRect(r, 14, 14)
+        p.setClipPath(shape)
+        p.translate(r.topLeft())
+        p.scale(r.width() / 1080, r.width() / 1080)
+        if c.image is None:
+            return
+        x, y, w, h = c.base()
+        sx, sy = c.image.width() / c.size_px[0], c.image.height() / c.size_px[1]
+        source = lambda q: QRectF(q[0] * sx, q[1] * sy, q[2] * sx, q[3] * sy)
+        plan = media.short_plan((x, y, w, h), project.short)
+        if len(plan) == 1 and plan[0][1][3] < 1918:  # unscharfer Hintergrund
+            tiny = c.image.copy(source((x, y, w, h)).toRect()).scaled(54, 96, Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                                                                     Qt.TransformationMode.SmoothTransformation)
+            tiny = tiny.scaled(tiny.width() // 4, tiny.height() // 4, mode=Qt.TransformationMode.SmoothTransformation)
+            wide = 1920 * tiny.width() / tiny.height()
+            p.drawImage(QRectF((1080 - wide) / 2, 0, wide, 1920), tiny)
+            p.fillRect(QRectF(0, 0, 1080, 1920), QColor(0, 0, 0, 140))
+        for part, place in plan:
+            p.save()
+            p.setClipRect(QRectF(*place), Qt.ClipOperation.IntersectClip)
+            p.translate(place[0], place[1])
+            p.scale(place[2] / part[2], place[3] / part[3])
+            p.translate(-part[0], -part[1])
+            p.drawImage(QRectF(0, 0, *c.size_px), c.image)
+            c.draw_marks(p)
+            p.restore()
+
+    def mousePressEvent(self, e):
+        self.canvas.changing.emit()
+        self.grab = e.position(), self.canvas.part()
+
+    def mouseMoveEvent(self, e):
+        if self.grab:
+            start, part = self.grab
+            place = media.short_plan(self.canvas.base(), self.canvas.project.short)[-1][1]
+            scale = part.width() / (self._screen().width() * place[2] / 1080)
+            self.canvas.set_part(part.center() - (e.position() - start) * scale, part.width())
+
+    def mouseReleaseEvent(self, _):
+        if self.grab:
+            self.grab = None
+            self.canvas.changed.emit()
+
+    def wheelEvent(self, e):
+        self.canvas.zoom.emit(e.angleDelta().y())
+
+
+class ViewsButton(QPushButton):
+    """Kleines Handy mit einer oder zwei Ansichten darin."""
+
+    def __init__(self, views, text, tip):
+        super().__init__(checkable=True, toolTip=tip)
+        self.views, self.name = views, text
+        self.setAccessibleName(text)
+        self.setFixedHeight(58)
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        phone = QRectF(10, 7, 25, 44)
+        p.setPen(QPen(QColor("#9aa6ba"), 1.4))
+        p.setBrush(QColor("#0b0d11"))
+        p.drawRoundedRect(phone, 4, 4)
+        p.setPen(Qt.PenStyle.NoPen)
+        for r, color in ([((12, 18, 21, 22), "#3b82e6")] if self.views == 1 else [((12, 11, 21, 12), "#7fb0f5"), ((12, 24, 21, 24), "#3b82e6")]):
+            p.setBrush(QColor(color))
+            p.drawRect(QRectF(*r))
+        p.setPen(QColor("white"))
+        p.drawText(QRectF(42, 0, self.width() - 46, self.height()), Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextWordWrap, self.name)
 
 
 # ---------------------------------------------------------------- Zeitleiste
@@ -851,7 +1004,11 @@ class VideoEditor(QWidget):
         layout.setSpacing(9)
         layout.addLayout(self._head())
         layout.addLayout(self._tools())
-        layout.addWidget(self.canvas, 1)
+        middle = QHBoxLayout()
+        middle.setSpacing(12)
+        middle.addWidget(self.canvas, 1)
+        middle.addWidget(self._side())
+        layout.addLayout(middle, 1)
         layout.addLayout(self._transport())
         layout.addWidget(self.line)
 
@@ -862,6 +1019,7 @@ class VideoEditor(QWidget):
         self.canvas.writing.connect(self._writing)
         self.line.seek.connect(self.seek)
         self.canvas.stretch.connect(self.line.stretch)
+        self.canvas.zoom.connect(self._zoom_short)
         for keys, slot in (("Space", self.toggle), ("Delete", self.delete), ("Ctrl+Z", self.undo), ("Ctrl+Y", self.redo),
                            ("Ctrl+Shift+Z", self.redo), ("Left", lambda: self.seek(self.time - 1)), ("Right", lambda: self.seek(self.time + 1))):
             QShortcut(QKeySequence(keys), self, slot, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
@@ -880,11 +1038,33 @@ class VideoEditor(QWidget):
         name = QLabel(objectName="head")
         name.setText(name.fontMetrics().elidedText(self.path.stem, Qt.TextElideMode.ElideMiddle, 420))
         row.addWidget(name, 1, Qt.AlignmentFlag.AlignCenter)
-        for text, action in (("YouTube", "youtube"), ("Short", "short"), ("Ordner", "folder")):
-            b = QPushButton(text, objectName="flat")
-            b.clicked.connect(lambda _=False, a=action: self.action.emit(a))
+        self.upload = QPushButton("YouTube", objectName="flat", clicked=lambda: self.action.emit("youtube"))
+        self.short_button = QPushButton("Short", objectName="chip", checkable=True, toolTip="Hochkant-Video fürs Handy daraus machen")
+        self.short_button.setMinimumWidth(66)
+        self.short_button.clicked.connect(self.set_short)
+        for b in (self.upload, self.short_button, QPushButton("Ordner", objectName="flat", clicked=lambda: self.action.emit("folder"))):
             row.addWidget(b)
         return row
+
+    def _side(self):
+        """Rechts neben dem Bild, nur beim Short: Vorschau und Aufteilung."""
+        self.side = QWidget(visible=False)
+        box = QVBoxLayout(self.side)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(8)
+        box.addWidget(Phone(self.canvas), 1)
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        group = QButtonGroup(self)
+        self.views = {}
+        for views, text, tip in ((1, "Eine\nAnsicht", "Ein großes Bild, das fast alles zeigt"),
+                                 (2, "Zwei\nAnsichten", "Oben das ganze Bild, unten ein großer Ausschnitt")):
+            b = self.views[views] = ViewsButton(views, text, tip)
+            b.clicked.connect(lambda _=False, v=views: self._views(v))
+            group.addButton(b)
+            row.addWidget(b)
+        box.addLayout(row)
+        return self.side
 
     def _tools(self):
         rows, row = QVBoxLayout(), QHBoxLayout()
@@ -936,8 +1116,10 @@ class VideoEditor(QWidget):
             box.addWidget(b)
         box.addWidget(QPushButton("Ganzes Bild", clicked=lambda: self._crop(None)))
         row.addWidget(self.area)
+        self.short_help = QLabel("Rahmen ziehen: verschieben   ·   Mausrad: größer oder kleiner", objectName="dim", visible=False)
+        row.addWidget(self.short_help)
         row.addStretch()
-        for w in (self.pen, self.area):
+        for w in (self.pen, self.area, self.short_help):
             w.setFixedHeight(34)
         return rows
 
@@ -1027,7 +1209,8 @@ class VideoEditor(QWidget):
         self.canvas.tool = key
         self.tools[key].setChecked(True)
         self.pen.setVisible(key != "bereich")
-        self.area.setVisible(key == "bereich")
+        self.area.setVisible(key == "bereich" and not self.project.short)
+        self.short_help.setVisible(key == "bereich" and bool(self.project.short))
         self._area_text()
         self.canvas.update()
 
@@ -1059,6 +1242,39 @@ class VideoEditor(QWidget):
             self.project.crop = None
         self.canvas.set_shape(ratio or 0)
         self._changed()
+
+    # --- Short
+
+    def set_short(self, on):
+        """Macht aus der Bearbeitung ein Short oder wieder ein normales Video. Schnitte, Zeichnungen und Ton bleiben."""
+        p, limit = self.project, media.SHORT_MAX
+        if on == bool(p.short):
+            return
+        p.short = media.short_start(self.canvas.base()) if on else None
+        if on and p.pieces == [[0.0, p.duration, True]] and p.duration > limit:
+            p.pieces[0][1] = limit  # der Nutzer verschiebt Anfang und Ende dann selbst
+        elif not on and p.pieces == [[0.0, limit, True]]:
+            p.pieces[0][1] = p.duration
+        self.short_button.setChecked(on)
+        self.side.setVisible(on)
+        self.upload.setVisible(not on)  # lädt das ganze Video hoch, das wäre hier missverständlich
+        self.replace.setVisible(not on)
+        self._tool("bereich" if on else "stift")
+        self._changed()
+
+    def _views(self, views):
+        if views != self.project.short[0]:
+            self._remember()
+            x, y, w, h = self.canvas.base()
+            self.project.short = (views, x + w / 2, y + h / 2, w * 0.85 if views == 1 else w)
+            self._changed()
+
+    def _zoom_short(self, turn):
+        if turn:
+            self.line._gesture("short")
+            part = self.canvas.part()
+            self.canvas.set_part(part.center(), part.width() * (0.94 if turn > 0 else 1 / 0.94))  # vor: näher heran
+            self.line.settled.start()
 
     def _area_text(self):
         x, y, w, h = self.project.crop or (0, 0, *self.size_px)
@@ -1098,7 +1314,7 @@ class VideoEditor(QWidget):
     # --- Zurück und Vor
 
     def _state(self):
-        return copy.deepcopy((self.project.pieces, self.project.crop, self.project.marks, self.project.volumes))
+        return copy.deepcopy((self.project.pieces, self.project.crop, self.project.marks, self.project.volumes, self.project.short))
 
     def _remember(self):
         self.undo_steps.append(self._state())
@@ -1109,7 +1325,12 @@ class VideoEditor(QWidget):
             self.undo_steps.pop()  # nur angeklickt, nichts geändert
         self.back_button.setEnabled(bool(self.undo_steps))
         self.forward_button.setEnabled(bool(self.redo_steps))
-        self.save.setEnabled(bool(self.undo_steps))
+        short = self.project.short
+        fits = sum(b - a for a, b in self.project.kept()) <= media.SHORT_MAX + 0.05
+        self.save.setText("Als neues Video speichern" if not short else "Short erstellen" if fits else "Short: höchstens 3 Minuten")
+        self.save.setEnabled(fits if short else bool(self.undo_steps))
+        if short:
+            self.views[short[0]].setChecked(True)
         self.replace.setEnabled(bool(self.undo_steps))
         self.replace.setText("Original ersetzen")
         self._area_text()
@@ -1120,7 +1341,9 @@ class VideoEditor(QWidget):
     def _go(self, source, target):
         if source:
             target.append(self._state())
-            self.project.pieces, self.project.crop, self.project.marks, self.project.volumes = source.pop()
+            now = self.project.short
+            self.project.pieces, self.project.crop, self.project.marks, self.project.volumes, short = source.pop()
+            self.project.short = now and (short or now)  # Zurück schaltet nicht zwischen Short und Video um
             self.line.piece = None
             self._picked(None)
             self._changed()
@@ -1157,7 +1380,8 @@ class VideoEditor(QWidget):
     def leave(self):
         if self.undo_steps:
             box = QMessageBox(QMessageBox.Icon.Question, "Aufnahmetool", "Änderungen speichern?", parent=self)
-            yes = box.addButton("Als neues Video speichern", QMessageBox.ButtonRole.AcceptRole)
+            yes = box.addButton(self.save.text(), QMessageBox.ButtonRole.AcceptRole)
+            yes.setEnabled(self.save.isEnabled())
             no = box.addButton("Verwerfen", QMessageBox.ButtonRole.DestructiveRole)
             box.addButton("Abbrechen", QMessageBox.ButtonRole.RejectRole)
             box.setWindowModality(Qt.WindowModality.WindowModal)

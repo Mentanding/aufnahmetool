@@ -194,6 +194,7 @@ class App(QObject):
             bindings += [("screen", combo) for combo in s["key_screen"]]
         if s["replace_snipping"]:
             bindings += [("snip", (WIN | SHIFT, 0x53)), ("snip", (0, PRINT))]
+        self.keys.replace_windows = s["replace_snipping"]
         self.keys.set_bindings(bindings)
         if self.recorder:
             self.recorder.audio.sys.muted = not s["sound"]
@@ -359,31 +360,26 @@ class App(QObject):
 
     def video_action(self, action, path):
         name = Path(path).name
-        if action == "edit":
+        if action in ("edit", "short"):
             try:
                 self.window.open_video(path)
             except (RuntimeError, KeyError, ValueError) as e:
                 self._error(name, str(e))
                 return
+            self.window.editor.set_short(action == "short")
             self.show_window()
         elif action == "folder":
             ui.show_in_folder(path)
         elif action == "compress":
             self.run_job("Verkleinern", lambda job: media.compress(path, job), lambda r: self._compressed(path, r))
-        elif action == "short":
-            try:
-                dialog = ui.ShortDialog(path)
-            except RuntimeError as e:
-                self._error(name, str(e))
-                return
-            self._open(dialog, lambda: self.run_job(
-                "Short", lambda job, start=dialog.bar.start, end=dialog.bar.end: media.make_short(path, start, end, job), self._short_done))
         elif action == "youtube":
             self.upload(path)
 
     def _save_edit(self, path, project, replace):
-        job = self.run_job("Bearbeiten", lambda job: videoeditor.export(path, project, replace, job), self._edit_done)
-        self._watch("Video wird erstellt", job)
+        short = bool(project.short)
+        job = self.run_job("Short" if short else "Bearbeiten", lambda job: videoeditor.export(path, project, replace, job),
+                           self._short_done if short else self._edit_done)
+        self._watch("Short wird erstellt" if short else "Video wird erstellt", job)
 
     def _edit_done(self, path):
         self.window.refresh_videos()
@@ -455,13 +451,17 @@ class App(QObject):
     def _start_upload(self, path, dialog):
         self._apply()
         meta, thumbnail = dialog.result_data
+        short = media.is_short(media.probe(path))
         self.run_job("YouTube", lambda job: youtube.upload(self.account, path, meta, thumbnail, job),
-                     lambda r: self._uploaded(meta["snippet"]["title"], *r))
+                     lambda r: self._uploaded(meta["snippet"]["title"], *r, short))
 
-    def _uploaded(self, title, video, note):
-        url = QUrl(f"https://youtu.be/{video}")
+    def _uploaded(self, title, video, note, short):
+        url = QUrl(f"https://www.youtube.com/shorts/{video}" if short else f"https://youtu.be/{video}")
+        if short:
+            note = "YouTube verarbeitet das Short noch. Bis dahin kann es in Studio unter „Videos“ stehen, danach unter „Shorts“." + (
+                f"\n{note}" if note else "")
         studio = QUrl(f"https://studio.youtube.com/video/{video}/edit")
-        self.toast = ui.Toast("Auf YouTube hochgeladen", title + (f"\n{note}" if note else ""),
+        self.toast = ui.Toast("Short auf YouTube hochgeladen" if short else "Auf YouTube hochgeladen", title + (f"\n{note}" if note else ""),
                               buttons=[("Ansehen", lambda: QDesktopServices.openUrl(url)),
                                        ("Link kopieren", lambda: QGuiApplication.clipboard().setText(url.toString())),
                                        ("In Studio öffnen", lambda: QDesktopServices.openUrl(studio))])

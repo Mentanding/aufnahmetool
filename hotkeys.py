@@ -3,6 +3,9 @@
 Ein Tastatur-Haken in einem eigenen Thread fängt die Tasten ab, bevor Windows sie auswertet. Nur so lässt sich
 Win+Shift+S übernehmen, ohne in Windows etwas umzustellen. Läuft vorne ein Programm mit Administratorrechten,
 sieht der Haken nichts; dann greift die zusätzliche normale Anmeldung der Shortcuts bei Windows.
+
+Ist der PC ausgelastet, wartet Windows nicht lange auf den Haken und gibt die Taste selbst weiter. Deshalb läuft der
+Thread mit höchster Priorität, und geht das Snipping-Tool von Windows trotzdem auf, wird es gegen unseres getauscht.
 """
 import ctypes
 import threading
@@ -20,6 +23,10 @@ user32.SetWindowsHookExW.restype = wintypes.HHOOK
 user32.CallNextHookEx.argtypes = [wintypes.HHOOK, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM]
 user32.CallNextHookEx.restype = LRESULT
 user32.UnhookWindowsHookEx.argtypes = [wintypes.HHOOK]
+user32.FindWindowW.restype = wintypes.HWND
+kernel32.GetCurrentThread.restype = kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+kernel32.SetThreadPriority.argtypes = [wintypes.HANDLE, ctypes.c_int]
+kernel32.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
 kernel32.GetModuleHandleW.restype = wintypes.HMODULE
 
 ALT, CTRL, SHIFT, WIN = 1, 2, 4, 8
@@ -59,6 +66,20 @@ def _mods():
             | (WIN if _pressed(0x5B) or _pressed(0x5C) else 0))
 
 
+def _close_windows_snip():
+    """Schließt die Auswahl des Snipping-Tools von Windows. True, wenn sie offen war."""
+    root = user32.FindWindowW("SnipOverlayRootWindow", None)
+    if not root or not user32.IsWindowVisible(wintypes.HWND(root)):
+        return False
+    title = ctypes.create_unicode_buffer(200)
+    user32.GetWindowTextW(wintypes.HWND(root), title, 200)
+    for h in (user32.FindWindowW("XamlWindow", title.value), root):
+        if h:
+            user32.ShowWindowAsync(wintypes.HWND(h), 0)  # sofort weg, das Schließen dauert einen Moment
+            user32.PostMessageW(wintypes.HWND(h), 0x10, 0, 0)
+    return True
+
+
 class Hotkeys(QObject):
     triggered = Signal(str)   # Name des Shortcuts
     picked = Signal(int)      # 1, 2, 3 oder 0 (Esc), nur solange picking True ist
@@ -69,6 +90,7 @@ class Hotkeys(QObject):
         super().__init__()
         self.picking = False
         self.recording = False
+        self.replace_windows = False  # das Snipping-Tool von Windows durch unseres ersetzen
         self.quick = {}       # {vk: Name}: gilt nur für den nächsten Tastendruck
         self._bindings = []   # [(name, mods, vk)]
         self._held = {}
@@ -135,14 +157,25 @@ class Hotkeys(QObject):
         registered = []
         msg = wintypes.MSG()
         user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 0)
-        user32.SetTimer(None, 0, 60_000, None)  # Windows entfernt Haken nach Aussetzern still, deshalb auffrischen
+        kernel32.SetPriorityClass(kernel32.GetCurrentProcess(), 0x80)  # hoch; auch die Oberfläche, denn beide teilen sich Python
+        kernel32.SetThreadPriority(kernel32.GetCurrentThread(), 15)
+        user32.SetTimer(None, 0, 50, None)
+        hooked = closed = due = 0.0
         user32.PostThreadMessageW(self._tid, 0x8001, 0, 0)
         self._ready.set()
         while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-            if msg.message in (0x8001, 0x0113):
-                if hook:
-                    user32.UnhookWindowsHookEx(hook)
-                hook = user32.SetWindowsHookExW(13, proc, module, 0)
+            now = time.monotonic()
+            if msg.message == 0x8001 or now - hooked > 2:  # Windows entfernt Haken nach Aussetzern still, deshalb auffrischen
+                old, hook, hooked = hook, user32.SetWindowsHookExW(13, proc, module, 0), now
+                if old:
+                    user32.UnhookWindowsHookEx(old)
+            if msg.message == 0x0113 and self.replace_windows and _close_windows_snip():
+                if now - closed > 1:
+                    due = now + 0.12  # erst wenn es vom Bildschirm verschwunden ist, sonst wäre es im Screenshot
+                closed = now
+            if due and now >= due:
+                due = 0.0
+                self.triggered.emit("snip")
             if msg.message == 0x8001:
                 for i in range(len(registered)):
                     user32.UnregisterHotKey(None, i + 1)

@@ -12,7 +12,6 @@ from pathlib import Path
 
 from capture import MIX, NO_WINDOW, tool
 
-BELOW_NORMAL = 0x00004000
 SHORT_MAX = 180.0
 
 
@@ -41,7 +40,7 @@ def run(args, job, duration=0.0, span=(0.0, 1.0), text=""):
     """ffmpeg ausführen, Fortschritt melden, Abbruch beachten. Liefert die Meldungen von ffmpeg."""
     cmd = [tool("ffmpeg"), "-hide_banner", "-y", "-nostdin", "-stats_period", "0.3", *map(str, args)]
     proc = subprocess.Popen(cmd, stderr=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True, encoding="utf-8",
-                            errors="replace", creationflags=NO_WINDOW | BELOW_NORMAL)
+                            errors="replace", creationflags=NO_WINDOW)
     job.attach(proc)
     log = []
     for line in proc.stderr:  # Zeilenenden "\r" werden im Textmodus mit getrennt
@@ -115,9 +114,47 @@ def compress(path, job):
     return {"path": out, "before": info["size"], "after": size}
 
 
-def short_layout(width, height):
-    """Höhe des oberen Bereichs im 1080x1920-Short; darunter liegt die Handy-Ansicht."""
-    return min(960, round(1080 * height / width / 2) * 2)
+def short_start(base):
+    """Womit ein Short anfängt: (Ansichten, Mitte x, Mitte y, Breite des Ausschnitts). Ist das Bild nicht breit, zeigt eine
+    Ansicht schon fast alles. Sonst oben das ganze Bild und darunter ein großer Ausschnitt."""
+    x, y, w, h = base
+    return (1, x + w / 2, y + h / 2, w * 0.85) if w / h < 1.5 else (2, x + w / 2, y + h / 2, w)
+
+
+def short_plan(base, short):
+    """Was wohin kommt: [(Ausschnitt im Video, Platz im 1080x1920-Short)], der verschiebbare Ausschnitt zuletzt."""
+    x, y, w, h = base
+    views, cx, cy, width = short
+    top = min(960, round(1080 * h / w / 2) * 2) if views == 2 else 0
+    ratio = 1080 / (1920 - top)
+    widest = min(w, h * ratio) if views == 2 else w
+    width = min(max(width, widest * 0.25), widest)
+    height = min(h, width / ratio)
+    part = min(max(cx - width / 2, x), x + w - width), min(max(cy - height / 2, y), y + h - height), width, height
+    if views == 2:
+        s = min(1080 / w, top / h)
+        return [(tuple(base), ((1080 - w * s) / 2, (top - h * s) / 2, w * s, h * s)), (part, (0, top, 1080, 1920 - top))]
+    tall = 1080 * height / width
+    return [(part, (0, (1920 - tall) / 2, 1080, tall))]
+
+
+def short_graph(base, short, fps):
+    """ffmpeg-Filter von [v], dem schon auf base zugeschnittenen Video, zum fertigen Short [short]."""
+    even = lambda *values: [round(v / 2) * 2 for v in values]
+    plan = short_plan(base, short)
+    x, y, w, h = plan[-1][0]
+    x, y, w, h = even(x - base[0], y - base[1], w, h)
+    _, down, _, tall = even(*plan[-1][1])
+    part = f"crop={w}:{h}:{x}:{y},scale=1080:{tall}:flags=lanczos,setsar=1"
+    if len(plan) == 2:
+        graph = (f"split[x][y];[x]scale=1080:{down}:force_original_aspect_ratio=decrease:flags=lanczos,pad=1080:{down}:-1:-1,setsar=1[t];"
+                 f"[y]{part}[b];[t][b]vstack")
+    elif tall >= 1918:
+        graph = part.replace(f"1080:{tall}", "1080:1920")
+    else:  # der Rest wird mit dem unscharfen, dunkleren Bild gefüllt
+        graph = (f"split[x][y];[x]scale=54:96:force_original_aspect_ratio=increase,crop=54:96,gblur=2,lutyuv=y=16+(val-16)*0.45,"
+                 f"scale=1080:1920:flags=bicubic,setsar=1[t];[y]{part}[b];[t][b]overlay=0:{down}")
+    return f"[v]format=yuv420p,fps={min(60, round(fps) or 60)},{graph},scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[short]"
 
 
 def separate(count):
@@ -130,30 +167,13 @@ def _mix(count):
     return f"[0:a:0][0:a:1]{MIX}[a]" if count == 2 else ""
 
 
-def make_short(path, start, end, job):
-    """Oben das ganze Bild, direkt darunter die mittige Handy-Ansicht, zusammen 1080x1920."""
-    info = probe(path)
-    length = min(end - start, SHORT_MAX)
-    top = short_layout(info["width"], info["height"])
-    bottom = 1920 - top
-    graph = (f"[0:v]split[x][y];"
-             f"[x]scale=1080:{top}:force_original_aspect_ratio=decrease:flags=lanczos,pad=1080:{top}:-1:-1,setsar=1[t];"
-             f"[y]scale=1080:{bottom}:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:{bottom},setsar=1[b];"
-             f"[t][b]vstack,fps={min(60, round(info['fps']) or 60)},"
-             f"scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[v]")
-    mix = _mix(info["audio"])
-    audio = ["-map", "[a]"] if mix else ["-map", "0:a:0?"]
-    out = sibling(path, " Short")
-    try:
-        run(["-ss", f"{start:.3f}", "-i", path, "-t", f"{length:.3f}", "-filter_complex", graph + (";" + mix if mix else ""),
-              "-map", "[v]", *audio, "-c:v", "h264_nvenc", "-preset", "p6", "-rc", "vbr", "-cq", "18", "-b:v", "0",
-              "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
-              "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", out],
-             job, length, text="Erstelle Short …")
-    except BaseException:
-        out.unlink(missing_ok=True)
-        raise
-    return out
+SHORT_CODEC = ["-c:v", "h264_nvenc", "-preset", "p6", "-rc", "vbr", "-cq", "18", "-b:v", "0",
+               "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709"]
+
+
+def is_short(info):
+    """Hochkant oder quadratisch und höchstens drei Minuten: Das ordnet YouTube von selbst als Short ein."""
+    return info["height"] >= info["width"] and info["duration"] <= SHORT_MAX + 0.5
 
 
 def for_upload(path, job):
