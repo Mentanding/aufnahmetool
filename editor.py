@@ -594,7 +594,9 @@ class Editor(QWidget):
 
     def finish(self):
         self.canvas.text_done()
-        out = self.path.with_name(f"{self.path.stem} bearbeitet.png")
+        out, n = self.path.with_name(f"{self.path.stem} bearbeitet.png"), 2
+        while out.exists():  # eine frühere Bearbeitung bleibt erhalten
+            out, n = self.path.with_name(f"{self.path.stem} bearbeitet {n}.png"), n + 1
         image = self.canvas.result()
         if not image.save(str(out), "PNG", 80):
             QMessageBox.warning(self, "Aufnahmetool", f"Das Bild konnte nicht gespeichert werden:\n{out}")

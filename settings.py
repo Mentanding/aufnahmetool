@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QStandardPaths
 
-from hotkeys import CTRL
+from hotkeys import ALT, CTRL
 
 FOLDER = Path(os.environ["APPDATA"]) / "Aufnahmetool"
 FILE = FOLDER / "einstellungen.json"
@@ -40,6 +40,7 @@ def load():
         # je Funktion bis zu zwei Shortcuts
         "key_record": [[CTRL, 0x78], None], "key_screen": [[CTRL, 0x77], None], "key_sound": [[CTRL, 0x79], None], "key_mic": [[CTRL, 0x7A], None], "key_snip": [None, None],
         "key_note": [[CTRL, 0x76], None],
+        "key_menu": [[ALT, 0x5A], None],
         "two_keys": True,  # key_record nimmt immer das Fenster, key_screen immer den ganzen Bildschirm
         "replace_snipping": True, "snip_mode": 0, "snip_level": 0,
         "privacy": "private", "category": "Gaming",
@@ -49,7 +50,7 @@ def load():
         data.update({k: v for k, v in saved.items() if k in data})
     except (OSError, ValueError):
         pass
-    for key in ("key_record", "key_screen", "key_sound", "key_mic", "key_snip", "key_note"):
+    for key in ("key_record", "key_screen", "key_sound", "key_mic", "key_snip", "key_note", "key_menu"):
         if not data[key] or isinstance(data[key][0], int):  # früher gab es nur einen Shortcut je Funktion
             data[key] = [data[key], None]
     return data

@@ -6,7 +6,6 @@ import tempfile
 import threading
 import time
 from ctypes import wintypes
-from html import escape
 from pathlib import Path
 
 from PySide6.QtCore import (QAbstractAnimation, QDateTime, QEasingCurve, QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QThread, QTimer, QUrl,
@@ -14,19 +13,16 @@ from PySide6.QtCore import (QAbstractAnimation, QDateTime, QEasingCurve, QEvent,
 from PySide6.QtGui import (QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QImage, QPainter, QPainterPath, QPalette, QPen,
                            QPixmap, QPolygonF)
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
-from PySide6.QtWidgets import (QButtonGroup, QComboBox, QDateTimeEdit, QDialog, QFileDialog, QFrame, QGridLayout,
-                               QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QProgressBar,
-                               QPushButton, QRadioButton, QScrollArea, QStackedLayout, QTabWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QButtonGroup, QComboBox, QDateTimeEdit, QDialog, QFileDialog, QFrame,
+                               QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
+                               QPushButton, QRadioButton, QVBoxLayout, QWidget)
 
-import audio
 import media
 import youtube
-from settings import FOLDER as settings_folder, project_of
+from settings import FOLDER as settings_folder
 from capture import NO_WINDOW, tool
-from cards import KeyPicture, SpotPicker, Tile
-from hotkeys import BACKSPACE, label, labels
+from hotkeys import BACKSPACE, label
 from marks import key_button
-from videoeditor import VideoEditor
 
 STYLE = """
 * { font-family: 'Segoe UI Variable Text', 'Segoe UI'; font-size: 13px; color: #eceef3; }
@@ -57,9 +53,6 @@ QPushButton:disabled { color: #565c69; background: #16181d; border-color: #1f222
 QPushButton#primary { background: #2f7fd6; border-color: #2f7fd6; font-weight: 600; }
 QPushButton#primary:hover { background: #4490e4; }
 QPushButton#primary:disabled { background: #1a2c43; border-color: #1a2c43; color: #5f7897; }
-QPushButton#record { background: #e0364a; border: none; border-radius: 13px; font-size: 15px; font-weight: 600; padding: 15px; }
-QPushButton#record:hover { background: #ee4a5d; }
-QPushButton#record[running="true"] { background: #241619; border: 1px solid #e0364a; }
 QPushButton#flat { background: transparent; border: none; padding: 4px 8px; color: #8b92a1; }
 QPushButton#flat:hover { color: white; }
 QPushButton#play { background: #eceef3; color: #101216; border: none; border-radius: 17px; padding: 0; }
@@ -68,15 +61,7 @@ QComboBox, QLineEdit, QPlainTextEdit, QDateTimeEdit { background: #181b21; borde
     selection-background-color: #2f7fd6; }
 QComboBox:hover { border-color: #363c49; }
 QComboBox QAbstractItemView { background: #181b21; border: 1px solid #292d37; selection-background-color: #1b3557; outline: none; }
-QTabWidget::pane { border: none; }
-QTabWidget::tab-bar { alignment: center; }
-QTabBar::tab { background: transparent; color: #8b92a1; padding: 7px 13px; border-radius: 9px; margin: 2px; font-weight: 600; }
-QTabBar::tab:hover { color: white; }
-QTabBar::tab:selected { color: white; background: #23272f; }
 QListWidget { background: transparent; border: none; outline: none; }
-QListWidget::item { padding: 6px; border-radius: 10px; margin-bottom: 2px; }
-QListWidget::item:hover { background: #181b21; }
-QListWidget::item:selected { background: #1b3557; color: white; }
 QProgressBar { background: #23272f; border: none; border-radius: 3px; height: 6px; }
 QProgressBar::chunk { background: #4c9bff; border-radius: 3px; }
 QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; border: none; }
@@ -194,8 +179,8 @@ def frame_at(path, second=0.0, width=320):
     return QImage.fromData(out)
 
 
-def rounded(image, w, h, dpr, radius=7):
-    """Bild auf w x h füllend zugeschnitten, mit runden Ecken."""
+def rounded(image, w, h, dpr, radius=7, whole=False):
+    """Bild auf w x h füllend zugeschnitten, mit runden Ecken. whole: ganz zu sehen statt zugeschnitten."""
     pm = QPixmap(int(w * dpr), int(h * dpr))
     pm.setDevicePixelRatio(dpr)
     pm.fill(Qt.GlobalColor.transparent)
@@ -206,7 +191,8 @@ def rounded(image, w, h, dpr, radius=7):
     p.setClipPath(clip)
     p.fillRect(QRectF(0, 0, w, h), QColor("#23272f"))
     if not image.isNull():
-        scale = max(w / image.width(), h / image.height())
+        across, down = w / image.width(), h / image.height()
+        scale = min(across, down, 1) if whole else max(across, down)
         iw, ih = image.width() * scale, image.height() * scale
         p.drawImage(QRectF((w - iw) / 2, (h - ih) / 2, iw, ih), image)
     p.end()
@@ -1219,7 +1205,7 @@ _running = set()  # laufende Threads, damit sie nicht mitten in der Arbeit versc
 
 
 class Previews(QThread):
-    """Holt Vorschaubilder und Längen der Videos nach und nach und merkt sie sich auf der Festplatte."""
+    """Holt Vorschaubilder von Videos (samt Länge) und Bildern nach und nach und merkt sie sich auf der Festplatte."""
 
     ready = Signal(str, QImage, float)
 
@@ -1236,11 +1222,17 @@ class Previews(QThread):
                 return
             image = QImage(str(self.folder / name))
             if image.isNull():
-                try:
-                    seconds = media.probe(path)["duration"]
-                except (RuntimeError, OSError, ValueError, KeyError):
-                    continue  # wird gerade geschrieben oder ist beschädigt
-                image = frame_at(path, min(1.0, seconds / 3))
+                seconds = 0
+                if path.lower().endswith(".mp4"):
+                    try:
+                        seconds = media.probe(path)["duration"]
+                    except (RuntimeError, OSError, ValueError, KeyError):
+                        continue  # wird gerade geschrieben oder ist beschädigt
+                    image = frame_at(path, min(1.0, seconds / 3))
+                else:
+                    image = QImage(path)
+                    if image.width() > 400 or image.height() > 400:
+                        image = image.scaled(400, 400, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
                 if image.isNull():
                     continue
                 image.setText("sekunden", str(seconds))
@@ -1251,482 +1243,13 @@ class Previews(QThread):
                 old.unlink(missing_ok=True)
 
 
-class MainWindow(QWidget):
-    record_clicked = Signal()
-    snip_clicked = Signal()
-    settings_changed = Signal()
-    video_action = Signal(str, str)  # Aktion, Pfad
-    youtube_clicked = Signal()
-    edited = Signal(str, object, bool)  # Pfad, Bearbeitung, Original ersetzen
-    preview = Signal(str)  # Einstellung, deren Wirkung gezeigt werden soll
-    quit_requested = Signal()
-    closed = Signal()
-
-    WIDTH = 430
-
-    def __init__(self, settings, keys, account):
-        super().__init__()
-        self.settings, self.keys, self.account = settings, keys, account
-        self.setObjectName("root")
-        self.setWindowTitle("Aufnahmetool")
-        self.setFixedWidth(self.WIDTH)
-        self.resize(self.WIDTH, 700)
-        self.editor = None
-        self.rows, self.cache = {}, settings_folder / "vorschau"
-        menu = QWidget()
-        inside = QVBoxLayout(menu)
-        inside.setContentsMargins(0, 0, 0, 0)
-        tabs = self.tabs = QTabWidget()
-        tabs.addTab(self._record_tab(), "Aufnahme")
-        tabs.addTab(self._video_tab(), "Videos")
-        tabs.addTab(self._settings_tab(), "Einstellungen")
-        self._show_keys()
-        tabs.currentChanged.connect(lambda i: i == 1 and self.refresh_videos())
-        self.jobs = QVBoxLayout()
-        self.jobs.setSpacing(6)
-        inside.addWidget(tabs)
-        self.pages = QStackedLayout()
-        self.pages.addWidget(menu)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 10, 16, 14)
-        layout.addLayout(self.pages, 1)
-        layout.addLayout(self.jobs)
-        dark_title(self)
-
-    def _set(self, key, value):
-        self.settings[key] = value
-        self.settings_changed.emit()
-        self._show_keys()
-
-    def _set_key(self, key, slot, combo):
-        combos = list(self.settings[key])
-        combos[slot] = list(combo) if combo else None
-        self._set(key, combos)
-
-    def _show_keys(self):
-        """Menü und Einstellungen an „eigener Shortcut für den ganzen Bildschirm“ anpassen."""
-        s = self.settings
-        two = s["two_keys"]
-        for b, key in zip(self.sources, ("key_record", "key_screen")):
-            b.show_keys(labels(s[key]) if two else "")
-        if two:
-            self.source_note.setText("Die Tasten starten direkt. Die Auswahl gilt für den roten Knopf.")
-        else:
-            self.source_note.setText(next(tip for _, value, tip in SOURCES if value == s["source"]))
-        for b in self.chrome:  # Chrome-Ausschnitte gibt es nur, wenn ein Fenster aufgenommen wird
-            b.setEnabled(two or s["source"] == "fenster")
-        self.record_name.setText("Fenster aufnehmen" if two else "Aufnahme an/aus")
-        self.record_picture.show_kind("fenster" if two else s["source"])
-        self.screen_row.setVisible(two)
-        self.two.keys = [label(next((c for c in s[key] if c), None)) for key in ("key_record", "key_screen")]
-        self.two.update()
-
-    # --- Seite Aufnahme
-
-    def _record_tab(self):
-        page = QWidget()
-        box = QVBoxLayout(page)
-        box.setContentsMargins(0, 12, 0, 0)
-        box.setSpacing(13)
-        self.record = QPushButton(objectName="record", clicked=lambda: self.record_clicked.emit())
-        box.addWidget(self.record)
-        self.active = QLabel(objectName="dim")
-        box.addWidget(self.active)
-
-        self.sources, self.source_note = self._pictures(box, "Was aufnehmen?", SOURCES, "source")
-        self.chrome, _ = self._pictures(box, "In Chrome aufnehmen", CHROME_MODES, "chrome")
-
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(12)
-        grid.setVerticalSpacing(9)
-        grid.setColumnStretch(1, 1)
-        fps = _combo(FPS, self.settings["fps"])
-        self.mics = _combo([("Automatisch", "auto"), ("Kein Mikro", "aus")], "auto")
-        self.mics.setMaximumWidth(300)
-        for row, (text, w, key) in enumerate((("Bilder pro Sekunde", fps, "fps"), ("Mikrofon", self.mics, "mic"))):
-            grid.addWidget(QLabel(text), row, 0)
-            grid.addWidget(w, row, 1)
-            w.activated.connect(lambda _, w=w, k=key: self._set(k, w.currentData()))
-        self.mics.activated.connect(self._mic_hint)
-        self._devices = None
-        self.mic_timer = QTimer(self, interval=1000, timeout=self.refresh_mics)  # läuft nur bei offenem Fenster
-        box.addLayout(grid)
-        self.mic_note = QLabel(objectName="dim", wordWrap=True)
-        box.addWidget(self.mic_note)
-
-        row = QHBoxLayout()
-        self.sound = QPushButton(checkable=True, clicked=lambda on: self._set("sound", on))
-        self.mic = QPushButton(checkable=True, clicked=lambda on: self._set("mic_on", on))
-        row.addWidget(self.sound)
-        row.addWidget(self.mic)
-        box.addLayout(row)
-        self.snip = QPushButton("Screenshot machen", clicked=lambda: self.snip_clicked.emit())
-        box.addWidget(self.snip)
-        box.addStretch()
-        return page
-
-    def _pictures(self, box, title, choices, key):
-        """Überschrift, Bilder zum Anklicken und ein Satz, der die Auswahl erklärt."""
-        part = QVBoxLayout()
-        part.setSpacing(6)
-        head = QLabel(title, objectName="head")
-        note = QLabel(objectName="dim")
-        row = QHBoxLayout()
-        row.setSpacing(7)
-        group = QButtonGroup(self)
-        buttons = []
-        for text, value, tip in choices:
-            b = PictureChoice(text, value)
-            b.toggled.connect(lambda on, tip=tip: on and note.setText(tip))
-            b.clicked.connect(lambda _=False, v=value: self._set(key, v))
-            group.addButton(b)
-            row.addWidget(b)
-            buttons.append(b)
-            if value == self.settings[key]:
-                b.setChecked(True)
-        for w in (head, row, note):
-            part.addLayout(w) if w is row else part.addWidget(w)
-        box.addLayout(part)
-        return buttons, note
-
-    def showEvent(self, e):
-        super().showEvent(e)
-        self.refresh_mics()
-        self.mic_timer.start()
-
-    def hideEvent(self, e):
-        super().hideEvent(e)
-        self.mic_timer.stop()
-
-    def refresh_mics(self):
-        """Mikro-Liste neu aufbauen, wenn Mikros dazugekommen oder verschwunden sind."""
-        try:
-            devices = audio.microphones()
-        except (OSError, audio.comtypes.COMError):
-            devices = []
-        if devices == self._devices:
-            return
-        self._devices = devices
-        self.mics.hidePopup()
-        self.mics.clear()
-        self.mics.setEnabled(bool(devices))
-        if devices:
-            self.mics.addItem("Automatisch", "auto")
-            self.mics.addItem("Kein Mikro", "aus")
-        else:
-            self.mics.addItem("Kein Mikro erkannt", None)
-        for ident, name, _ in self._devices:
-            self.mics.addItem(name, ident)
-        self.mics.setCurrentIndex(max(0, self.mics.findData(self.settings["mic"])))
-        self._mic_hint()
-
-    def _mic_hint(self):
-        choice = self.mics.currentData()
-        bluetooth = [name for ident, name, bt in self._devices if bt and choice in ("auto", ident)]
-        text = ""
-        if choice != "auto" and bluetooth:
-            text = ("Achtung: Dieses Bluetooth-Mikro schaltet deinen Kopfhörer in den Telefonmodus. Der Ton klingt dann anders und "
-                    "oft lauter.")
-        elif choice == "auto" and bluetooth and len(bluetooth) == len(self._devices):
-            text = ("Dein Bluetooth-Mikro wird nur mitgenommen, solange ein anderes Programm es benutzt, z. B. Discord. "
-                    "So wird dein Ton beim Start nicht plötzlich lauter.")
-        self.mic_note.setText(text)
-        self.mic_note.setVisible(bool(text))
-
-    def update_state(self, running, busy, seconds, active):
-        """Knöpfe und Anzeige an den Zustand der Aufnahme anpassen."""
-        s = self.settings
-        text = "Wird gespeichert …" if busy else f"■   Stoppen   {clock(seconds)}" if running else "●   Aufnahme starten"
-        self.record.setText(text)
-        self.record.setEnabled(not busy)
-        whole = s["source"] == "bildschirm"
-        self.record.setToolTip(labels(s["key_screen" if whole and s["two_keys"] else "key_record"]))
-        if self.record.property("running") != running:
-            self.record.setProperty("running", running)
-            self.record.style().unpolish(self.record)
-            self.record.style().polish(self.record)
-        name = "ganzer Bildschirm" if not active or whole and not running else (
-            f"{project_of(s, active.title) or active.app} – {active.title}")
-        line = f"{'Nimmt auf' if running else 'Erkannt'}: {name}"
-        self.active.setText(self.active.fontMetrics().elidedText(line, Qt.TextElideMode.ElideRight, 390))
-        for button, on, word, key in ((self.sound, s["sound"], "Ton", "key_sound"), (self.mic, s["mic_on"], "Mikro", "key_mic")):
-            button.setChecked(on)
-            button.setText(f"{word} {'an' if on else 'stumm'}  ·  {labels(s[key])}")
-
-    # --- Seite Videos
-
-    ICON = QSize(112, 63)
-
-    def _video_tab(self):
-        page = QWidget()
-        box = QVBoxLayout(page)
-        box.setContentsMargins(0, 12, 0, 0)
-        box.setSpacing(9)
-        self.list = QListWidget()
-        self.list.setIconSize(self.ICON)
-        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.list.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
-        self.list.itemDoubleClicked.connect(lambda _: self._act("edit"))
-        box.addWidget(self.list, 1)
-        self.empty = QLabel("Noch keine Videos. Starte eine Aufnahme, dann erscheint sie hier.", objectName="dim",
-                            alignment=Qt.AlignmentFlag.AlignCenter, wordWrap=True)
-        box.addWidget(self.empty)
-        self.video_buttons = QWidget()
-        inner = QVBoxLayout(self.video_buttons)
-        inner.setContentsMargins(0, 0, 0, 0)
-        inner.setSpacing(7)
-        row = QHBoxLayout()
-        row.setSpacing(6)
-        row.addWidget(QPushButton("Öffnen und bearbeiten", objectName="primary", clicked=lambda: self._act("edit")), 3)
-        row.addWidget(QPushButton("Aufgabe schreiben", clicked=lambda: self._act("note"), toolTip="Beschreibung dazu, dann in die Aufgabenliste"), 2)
-        inner.addLayout(row)
-        row = QHBoxLayout()
-        row.setSpacing(6)
-        for text, action, tip in (("YouTube", "youtube", "Auf YouTube hochladen"), ("Short", "short", "Short erstellen"),
-                                  ("Verkleinern", "compress", "Verkleinern ohne sichtbaren Verlust"),
-                                  ("Ordner", "folder", "Im Ordner zeigen")):
-            b = QPushButton(text, toolTip=tip)
-            b.clicked.connect(lambda _=False, a=action: self._act(a))
-            row.addWidget(b)
-        inner.addLayout(row)
-        box.addWidget(self.video_buttons)
-        self.previews = None
-        return page
-
-    def _act(self, action):
-        item = self.list.currentItem()
-        if item:
-            self.video_action.emit(action, item.data(Qt.ItemDataRole.UserRole))
-
-    def refresh_videos(self):
-        chosen = self.list.currentItem() and self.list.currentItem().data(Qt.ItemDataRole.UserRole)
-        files = []
-        for f in Path(self.settings["video_dir"]).rglob("*.mp4"):
-            if not f.name.startswith("."):
-                st = f.stat()
-                files.append((st.st_mtime, st.st_size, f))
-        files = sorted(files, reverse=True)[:60]
-        self.list.clear()
-        self.rows = {}
-        blank = QIcon(rounded(QImage(), 112, 63, self.devicePixelRatioF()))
-        for when, size, f in files:
-            name = self.list.fontMetrics().elidedText(f.stem, Qt.TextElideMode.ElideMiddle, 238)
-            day = QDateTime.fromSecsSinceEpoch(int(when)).toString("dd.MM.yyyy  HH:mm")
-            item = QListWidgetItem(blank, f"{name}\n{day}\n{human_size(size)}")
-            item.setData(Qt.ItemDataRole.UserRole, str(f))
-            item.setToolTip(str(f))
-            self.list.addItem(item)
-            self.rows[str(f)] = item
-        self.list.setCurrentItem(self.rows.get(chosen) or self.list.item(0))
-        self.empty.setVisible(not files)
-        self.video_buttons.setVisible(bool(files))
-        self.list.setVisible(bool(files))
-        if self.previews:
-            self.previews.stop = True
-        self.previews = Previews([(str(f), when) for when, _, f in files], self.cache)
-        self.previews.ready.connect(self._preview)
-        _running.add(self.previews)
-        self.previews.finished.connect(lambda p=self.previews: _running.discard(p))
-        self.previews.start()
-
-    def _preview(self, path, image, seconds):
-        item = self.rows.get(path)
-        if item and str(path) == item.data(Qt.ItemDataRole.UserRole):
-            icon = QIcon(pm := rounded(image, 112, 63, self.devicePixelRatioF()))
-            icon.addPixmap(pm, QIcon.Mode.Selected)  # sonst färbt Qt das gewählte Bild blau ein
-            item.setIcon(icon)
-            if "·" not in item.text():
-                item.setText(f"{item.text()}  ·  {clock(seconds)}")
-
-    # --- Video bearbeiten
-
-    def open_video(self, path):
-        """Öffnet das Video direkt im Fenster, das dafür größer wird."""
-        if self.editor:
-            self.close_video()
-        self.editor = VideoEditor(path)
-        self.editor.back.connect(self.close_video)
-        self.editor.action.connect(lambda action: self.video_action.emit(action, path))
-        self.editor.save_requested.connect(lambda project, replace: (self.close_video(), self.edited.emit(path, project, replace)))
-        self.pages.addWidget(self.editor)
-        self.pages.setCurrentWidget(self.editor)
-        self.menu_place = self.geometry()
-        area = self.screen().availableGeometry()
-        w, h = min(1180, area.width() - 40), min(900, area.height() - 60)
-        self.setMinimumSize(min(1000, w), min(560, h))
-        self.setMaximumSize(16777215, 16777215)
-        self._can_maximize(True)
-        old = self.geometry()
-        self.setGeometry(max(area.left() + 10, min(old.center().x() - w // 2, area.right() - w - 10)),
-                         max(area.top() + 40, min(old.top(), area.bottom() - h - 10)), w, h)
-        self.editor.setFocus()
-
-    def _can_maximize(self, on):
-        """Qt schaltet den Knopf wegen der festen Menübreite ab und später nicht von selbst wieder ein."""
-        user, hwnd = ctypes.windll.user32, wintypes.HWND(int(self.winId()))
-        style = user.GetWindowLongW(hwnd, -16)
-        user.SetWindowLongW(hwnd, -16, style | 0x10000 if on else style & ~0x10000)
-        user.SetWindowPos(hwnd, None, 0, 0, 0, 0, 0x37)  # Titelleiste neu zeichnen
-
-    def close_video(self):
-        editor, self.editor = self.editor, None
-        if not editor:
-            return
-        editor.close_video()
-        self.pages.removeWidget(editor)
-        editor.deleteLater()
-        self.showNormal() if self.isMaximized() else None
-        self.setMinimumSize(0, 0)
-        self.setFixedWidth(self.WIDTH)
-        self._can_maximize(False)
-        self.setGeometry(self.menu_place)
-        self.refresh_videos()
-
-    # --- Seite Einstellungen
-
-    def _settings_tab(self):
-        inner = QWidget()
-        page = QVBoxLayout(inner)
-        page.setContentsMargins(0, 12, 6, 0)
-        page.setSpacing(9)
-
-        def head(text, note=""):
-            if page.count():
-                page.addSpacing(8)
-            page.addWidget(QLabel(text, objectName="head"))
-            if note:
-                page.addWidget(QLabel(note, objectName="dim", wordWrap=True))
-
-        def line(*widgets):
-            """Eine Zeile aus Widgets, das zweite dehnt sich."""
-            whole = QWidget()
-            row = QHBoxLayout(whole)
-            row.setContentsMargins(0, 0, 0, 0)
-            row.setSpacing(10)
-            for i, w in enumerate(widgets):
-                row.addWidget(w, i == 1)
-            page.addWidget(whole)
-            return whole
-
-        def pair(*widgets):
-            row = QHBoxLayout()
-            row.setSpacing(8)
-            for w in widgets:
-                row.addWidget(w, 1)
-            page.addLayout(row)
-
-        def tile(key, title, text):
-            t = Tile(key, title, text, bool(self.settings[key]))
-            t.toggled.connect(lambda on: (self._set(key, on), on and self.preview.emit(key)))
-            return t
-
-        def picker(key, title, text, places):
-            w = SpotPicker(key, title, text, places, self.settings[key])
-            w.chosen.connect(lambda place: (self._set(key, place), self.preview.emit(key)))
-            return w
-
-        head("Shortcuts", "Taste anklicken, dann die neue drücken. ⌫ entfernt sie.")
-        for text, key, kind in (("Fenster aufnehmen", "key_record", "fenster"), ("Bildschirm aufnehmen", "key_screen", "bildschirm"),
-                                ("Ton stumm", "key_sound", "sound"), ("Mikro stumm", "key_mic", "mic"), ("Screenshot", "key_snip", "snip"),
-                                ("Aufgabe schreiben", "key_note", "note")):
-            fields = QWidget()
-            both = QHBoxLayout(fields)
-            both.setContentsMargins(0, 0, 0, 0)
-            both.setSpacing(6)
-            for slot in (0, 1):
-                field = KeyField(self.keys, self.settings[key][slot])
-                field.changed.connect(lambda combo, k=key, i=slot: self._set_key(k, i, combo))
-                both.addWidget(field)
-            picture, name = KeyPicture(kind), QLabel(text)
-            row = line(picture, name, fields)
-            if key == "key_record":
-                self.record_picture, self.record_name = picture, name
-            elif key == "key_screen":
-                self.screen_row = row
-        self.two = tile("two_keys", "Zwei Shortcuts", "Einer fürs Fenster, einer für den ganzen Bildschirm.")
-        pair(self.two, tile("replace_snipping", "Statt Windows", "Diese Tasten öffnen unseren Screenshot statt dem von Windows."))
-
-        head("Auf dem Bildschirm", "Klick an, wo etwas erscheinen soll.")
-        pair(picker("corner", "Aufnahme-Anzeige", "Läuft beim Aufnehmen mit, ist aber nicht im Video.", CORNERS),
-             picker("toast_place", "Meldungen", "Kommen nach einer Aufnahme oder einem Screenshot.", TOAST_PLACES))
-        page.addWidget(QLabel("So lange bleibt eine Meldung stehen:", objectName="dim"))
-        times = QHBoxLayout()
-        times.setSpacing(5)
-        group = QButtonGroup(self)
-        for text, value, tip in TOAST_TIMES:
-            chip = QPushButton(text, objectName="chip", checkable=True, checked=self.settings["toast_seconds"] == value, toolTip=tip)
-            chip.clicked.connect(lambda _=False, v=value: (self._set("toast_seconds", v), self.preview.emit("toast_seconds")))
-            group.addButton(chip)
-            times.addWidget(chip, 1)
-        page.addLayout(times)
-
-        head("Aufnahme")
-        pair(tile("frame", "Roter Rahmen", "Zeigt dir, was aufgenommen wird. Im Video ist er nicht."),
-             tile("auto_compress", "Kleine Dateien", "Nimmt gleich klein auf, ohne sichtbaren Unterschied. Kein Warten."))
-        head("Töne")
-        pair(tile("beep", "Aufnahme-Ton", "Bei Start und Ende. Im Video hört man ihn nicht."),
-             tile("snip_beep", "Screenshot-Ton", "Kurzer Ton, sobald das Bild gemacht ist."))
-        head("Programmstart")
-        self.hint = tile("tray_hint", "Hinweis zeigen", "Beim Start und Schließen siehst du kurz, wo das Symbol sitzt.")
-        self.autostart = tile("autostart", "Mit Windows starten", "Nach dem Hochfahren sofort da, als Symbol neben der Uhr.")
-        pair(self.autostart, tile("start_hidden", "Still starten", "Nur das Symbol neben der Uhr. Doppelklick öffnet das Menü."))
-        pair(self.hint, QWidget())
-
-        head("Speicherorte")
-        for text, key, icon in (("Videos", "video_dir", "\ue714"), ("Screenshots", "picture_dir", "\ue722"), ("Aufgaben", "task_dir", "\ue70b")):
-            where = QLabel()
-            self._show_folder(where, text, key)
-            b = QPushButton("Ändern …")
-            b.clicked.connect(lambda _=False, w=where, n=text, k=key: self._folder(w, n, k))
-            line(QLabel(icon, objectName="badge", alignment=Qt.AlignmentFlag.AlignCenter), where, b)
-        head("YouTube")
-        self.yt_state = QLabel(objectName="dim")
-        self.yt_button = QPushButton(clicked=lambda: self.youtube_clicked.emit())
-        line(QLabel("\uf5b0", objectName="youtube", alignment=Qt.AlignmentFlag.AlignCenter), self.yt_state, self.yt_button)
-        self.refresh_youtube()
-        page.addSpacing(8)
-        page.addWidget(QPushButton("Programm beenden", objectName="flat", clicked=lambda: self.quit_requested.emit()))
-        page.addStretch()
-        scroll = QScrollArea(widgetResizable=True, widget=inner)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        return scroll
-
-    def _show_folder(self, label, name, key):
-        path = self.settings[key]
-        label.setText(f"{name}<br><span style='color:#8b92a1; font-size:11px'>"
-                      f"{escape(label.fontMetrics().elidedText(path, Qt.TextElideMode.ElideMiddle, 230))}</span>")
-        label.setToolTip(path)
-
-    def _folder(self, label, name, key):
-        path = ask_path(self, "Ordner wählen", self.settings[key])
-        if path:
-            self._set(key, str(Path(path)))
-            self._show_folder(label, name, key)
-
-    def refresh_youtube(self):
-        on = self.account.logged_in
-        self.yt_state.setText(f"Angemeldet als {self.account.channel}" if on else "Nicht angemeldet")
-        self.yt_button.setText("Abmelden" if on else "Anmelden …")
-
-    # --- laufende Arbeiten
-
-    def add_job(self, job):
-        row = QWidget()
-        box = QGridLayout(row)
-        box.setContentsMargins(0, 0, 0, 0)
-        box.setVerticalSpacing(3)
-        text = QLabel(job.title, objectName="dim")
-        bar = QProgressBar(maximum=1000, textVisible=False)
-        bar.setFixedHeight(6)
-        stop = QPushButton("✕", objectName="flat", toolTip="Abbrechen", clicked=job.cancel)
-        box.addWidget(text, 0, 0)
-        box.addWidget(bar, 1, 0)
-        box.addWidget(stop, 0, 1, 2, 1)
-        job.progressed.connect(lambda share, t: (bar.setValue(int(share * 1000)), text.setText(f"{job.title}: {t}  {share:.0%}")))
-        job.finished.connect(row.deleteLater)
-        self.jobs.addWidget(row)
-
-    def closeEvent(self, e):  # läuft im Infobereich weiter, sonst gäbe es keine Shortcuts mehr
-        e.ignore()
-        self.hide()
-        self.closed.emit()
+def load_previews(old, files, folder, ready):
+    """Startet das Laden der Vorschaubilder und beendet das vorige."""
+    if old:
+        old.stop = True
+    previews = Previews(files, folder)
+    previews.ready.connect(ready)
+    _running.add(previews)
+    previews.finished.connect(lambda: _running.discard(previews))
+    previews.start()
+    return previews

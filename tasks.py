@@ -15,7 +15,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QFile, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QImage, QKeySequence, QPainter, QPolygonF, QShortcut
-from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QScrollArea,
+from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QScrollArea,
                                QVBoxLayout, QWidget)
 
 import ui
@@ -462,11 +462,16 @@ class TaskPage(QWidget):
         box = QVBoxLayout(inner)
         box.setContentsMargins(0, 0, 6, 0)
         box.setSpacing(7)
+        grid = QGridLayout()
+        grid.setSpacing(10)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        box.addLayout(grid)
         self.rows = {}
-        for task in shown[:100]:
+        for i, task in enumerate(shown[:100]):
             row = _Row(task, self)
             row.clicked.connect(lambda t=task: self.edit(t))
-            box.addWidget(row)
+            grid.addWidget(row, i // 2, i % 2)
             if task.media:
                 self.rows[str(task.media)] = row
         if not shown:
@@ -477,14 +482,10 @@ class TaskPage(QWidget):
         box.addStretch()
         self.scroll.setWidget(inner)
         self.scroll.verticalScrollBar().setValue(place)
-        if self.previews:
-            self.previews.stop = True
         files = [(str(t.media), t.media.stat().st_mtime) for t in self.tasks if t.media and t.media.exists()]
-        self.previews = ui.Previews(sorted(files, key=lambda f: f[0] not in self.rows), ui.settings_folder / "vorschau_aufgaben")
-        self.previews.ready.connect(lambda path, image, seconds: path in self.rows and self.rows[path].picture.show_image(image, seconds))
-        ui._running.add(self.previews)
-        self.previews.finished.connect(lambda p=self.previews: ui._running.discard(p))
-        self.previews.start()
+        self.previews = ui.load_previews(self.previews, sorted(files, key=lambda f: f[0] not in self.rows),
+                                         ui.settings_folder / "vorschau_aufgaben",
+                                         lambda path, image, seconds: path in self.rows and self.rows[path].picture.show_image(image, seconds))
 
     def finish(self, task, done):
         set_done(task, done)

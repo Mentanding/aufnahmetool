@@ -1,19 +1,16 @@
 # Aufnahmetool
 
-Bildschirm aufnehmen, Screenshots und Videos bearbeiten, verkleinern, Shorts bauen und auf YouTube hochladen. Alles in einem kleinen Programm für Windows, das unauffällig neben der Uhr läuft.
+Bildschirm aufnehmen, Screenshots und Videos bearbeiten, verkleinern, Shorts bauen und auf YouTube hochladen. Alles in einem kleinen Programm für Windows, das unauffällig neben der Uhr läuft. **Alt+Z** legt das Menü über den Bildschirm.
 
 *English: a small Windows screen recorder and snipping tool in the spirit of ShadowPlay. The interface and this documentation are in German. Requires an NVIDIA graphics card.*
 
-<p>
-<img src="docs/bilder/aufnahme.png" width="330" alt="Seite Aufnahme">
-<img src="docs/bilder/videos.png" width="330" alt="Seite Videos">
-</p>
+<img src="docs/bilder/aufnahme.png" width="800" alt="Das Menü über dem Bildschirm, Seite Aufnahme">
 
 Die Bilder zeigen die echte Oberfläche mit Beispielinhalten.
 
 ## Inhalt
 
-[Voraussetzungen](#voraussetzungen) · [Installation](#installation) · [Shortcuts](#shortcuts) · [Aufnehmen](#aufnehmen) · [Screenshots](#screenshots) · [Aufgaben](#aufgaben) · [Bild bearbeiten](#bild-bearbeiten) · [Videos bearbeiten](#videos-bearbeiten) · [Videos verkleinern](#videos-verkleinern) · [Short erstellen](#short-erstellen) · [YouTube](#auf-youtube-hochladen) · [Einstellungen](#einstellungen) · [Datenschutz](#datenschutz) · [Technik](#so-funktioniert-es) · [Grenzen](#bekannte-grenzen)
+[Voraussetzungen](#voraussetzungen) · [Installation](#installation) · [Shortcuts](#shortcuts) · [Menü](#menü) · [Aufnehmen](#aufnehmen) · [Screenshots](#screenshots) · [Aufgaben](#aufgaben) · [Bild bearbeiten](#bild-bearbeiten) · [Videos bearbeiten](#videos-bearbeiten) · [Videos verkleinern](#videos-verkleinern) · [Short erstellen](#short-erstellen) · [YouTube](#auf-youtube-hochladen) · [Einstellungen](#einstellungen) · [Datenschutz](#datenschutz) · [Technik](#so-funktioniert-es) · [Grenzen](#bekannte-grenzen)
 
 ## Voraussetzungen
 
@@ -46,6 +43,7 @@ Das Ergebnis liegt in `dist\Aufnahmetool\Aufnahmetool.exe`. Läuft das Programm 
 
 | Taste | Wirkung |
 |---|---|
+| Alt+Z | Menü öffnen und schließen |
 | Strg+F9 | Aktives Fenster aufnehmen, noch einmal stoppt |
 | Strg+F8 | Ganzen Bildschirm aufnehmen, noch einmal stoppt |
 | Strg+F10 | Computer-Ton stumm, auch während der Aufnahme |
@@ -57,11 +55,21 @@ Jede Funktion kann bis zu zwei eigene Shortcuts haben. In den Einstellungen den 
 
 Wer nur einen Shortcut für beides will, schaltet „Zwei Shortcuts“ aus. Dann gilt, was im Menü gewählt ist.
 
+## Menü
+
+**Alt+Z** öffnet das Menü über allem, was gerade läuft, noch einmal Alt+Z schließt es. Esc oder ein Klick daneben geht auch, danach ist das vorige Fenster wieder vorn. Ein Doppelklick auf das Symbol neben der Uhr öffnet dasselbe Menü.
+
+Es liegt immer in der Mitte, damit die Wege auf breiten Bildschirmen kurz bleiben. Nur Videos, Schneiden und Screenshots nutzen mehr Breite. Startest du von hier eine Aufnahme oder einen Screenshot, verschwindet es vorher.
+
+<img src="docs/bilder/videos.png" width="800" alt="Seite Videos">
+
+Ein Klick auf ein Video öffnet es unter „Schneiden“. Liegt die Maus darauf, erscheinen die übrigen Möglichkeiten: Aufgabe, YouTube, Short, Verkleinern und Ordner.
+
 ## Aufnehmen
 
-<img src="docs/bilder/aufnahme-laeuft.png" width="300" alt="Laufende Aufnahme">
+<img src="docs/bilder/aufnahme-laeuft.png" width="640" alt="Laufende Aufnahme">
 
-**Was aufgenommen wird.** Entweder das Fenster, das beim Start aktiv ist, oder der ganze Bildschirm. Beides hat einen eigenen Shortcut, der rote Knopf nimmt, was im Menü gewählt ist. Welches Fenster erkannt wurde, steht unter dem roten Knopf.
+**Was aufgenommen wird.** Entweder das Fenster, das beim Start aktiv ist, oder der ganze Bildschirm. Beides hat einen eigenen Shortcut, der rote Knopf nimmt, was im Menü gewählt ist. Der Sucher im Menü zeigt live, was im Video landet.
 
 **Chrome.** Für Chrome lässt sich wählen, was im Video landet. Das funktioniert mit Tabs oben und mit Tabs an der Seite:
 
@@ -112,6 +120,10 @@ Zur Meldung nach dem Screenshot gibt es Tasten: **Leertaste** bearbeitet, **Entf
 
 Jedes Bild landet in der Zwischenablage und als PNG unter `Bilder\Aufnahmetool`. Das Programm prüft, ob es wirklich in der Zwischenablage angekommen ist, und sagt Bescheid, falls nicht.
 
+**Alle Screenshots** findest du im Menü unter „Screenshots“. Ein Klick öffnet die Bearbeitung. Kopieren, Aufgabe schreiben, Ordner und Papierkorb erscheinen unter der Maus.
+
+<img src="docs/bilder/bilder.png" width="800" alt="Seite Screenshots">
+
 ## Aufgaben
 
 Eine Todo-Liste mit Videos und Bildern, zum Beispiel für Fehler in einem Spiel, an dem du gerade baust.
@@ -124,7 +136,7 @@ Eine Todo-Liste mit Videos und Bildern, zum Beispiel für Fehler in einem Spiel,
 
 Die erste Zeile wird der Titel. Ob es ein Bug, eine Änderung oder eine Anpassung ist, erkennt das Programm an deinen Worten, ein Klick stellt es um.
 
-<img src="docs/bilder/aufgaben.png" width="330" alt="Seite Aufgaben">
+<img src="docs/bilder/aufgaben.png" width="640" alt="Seite Aufgaben">
 
 **Projekt.** Trägst du zu einem Spiel oder einer Webseite einmal ein Projekt ein, erkennt das Programm es beim nächsten Mal am Fenstertitel, auch im Browser. Die Meldung nach der Aufnahme zeigt dann gleich einen Knopf dafür.
 
@@ -149,9 +161,9 @@ Die erste Zeile wird der Titel. Ob es ein Bug, eine Änderung oder eine Anpassun
 
 ## Videos bearbeiten
 
-Unter „Videos“ öffnet ein Doppelklick das Video direkt im Programm.
+Unter „Schneiden“ ist das neueste Video gleich offen, die anderen stehen links daneben.
 
-<img src="docs/bilder/videoeditor.png" width="800" alt="Videobearbeitung mit Zeitleiste, Tonspuren und Zeichnungen">
+<img src="docs/bilder/schneiden.png" width="800" alt="Seite Schneiden mit Zeitleiste und Tonspuren">
 
 - **Zeitleiste:** Beim Ziehen ist das Bild sofort da.
 - **Ton:** Computer-Ton und Mikro sind als Wellen zu sehen. Jede Spur lässt sich stumm schalten oder mit +, − und Mausrad lauter und leiser machen. Was stumm ist, kommt nicht ins gespeicherte Video.
@@ -159,7 +171,7 @@ Unter „Videos“ öffnet ein Doppelklick das Video direkt im Programm.
 - **Bereich:** nur einen Teil des Bildes behalten, frei oder in festen Formaten wie 16:9 und 9:16
 - **Zeichnen:** Stift, Pfeil, Kasten und Text, auch während das Video läuft. Striche entstehen im fertigen Video so, wie du sie gezeichnet hast. Wie lange etwas zu sehen ist, stellst du ein, ziehst es am Balken oder drehst das Mausrad über Balken oder Zeichnung. Die Sekunden stehen dabei.
 
-Gespeichert wird als neues Video oder anstelle des Originals.
+Gespeichert wird als neues Video oder anstelle des Originals. Schließt du das Menü mittendrin, ist die angefangene Bearbeitung beim nächsten Alt+Z noch da.
 
 ## Videos verkleinern
 
@@ -171,9 +183,9 @@ Gespeichert wird als neues Video oder anstelle des Originals.
 
 ## Short erstellen
 
-<img src="docs/bilder/short.png" width="700" alt="Short im Videoeditor">
+<img src="docs/bilder/short.png" width="800" alt="Short unter Schneiden">
 
-„Short“ öffnet das Video im Videoeditor. Schneiden, Zeichnen und Ton gehen wie sonst, daneben zeigt ein Handy das fertige Short. Heraus kommt ein Hochkant-Video mit 1080 × 1920 Pixeln und höchstens 3 Minuten.
+„Short“ öffnet das Video unter „Schneiden“. Schneiden, Zeichnen und Ton gehen wie sonst, daneben zeigt ein Handy das fertige Short. Heraus kommt ein Hochkant-Video mit 1080 × 1920 Pixeln und höchstens 3 Minuten.
 
 - **Ausschnitt:** Den Rahmen im Video oder das Bild im Handy ziehen. Das Mausrad macht ihn größer oder kleiner.
 - **Zwei Ansichten:** oben das ganze Bild, darunter ein großer Ausschnitt. Voreingestellt bei breiten Videos.
@@ -208,7 +220,7 @@ Die JSON-Datei ist wie ein Schlüssel: nicht weitergeben und nicht hochladen.
 
 Jede Einstellung zeigt ein Bild, was sie bewirkt. Liegt die Maus darauf, spielt es den Effekt vor.
 
-<img src="docs/bilder/einstellungen.png" width="380" alt="Seite Einstellungen">
+<img src="docs/bilder/einstellungen.png" width="720" alt="Seite Einstellungen">
 
 - Shortcuts, und ob das Snipping-Tool von Windows ersetzt wird. Öffnet es sich doch einmal, etwa bei ausgelastetem PC, schließt das Programm es und zeigt die eigene Auswahl
 - Ecke für die Aufnahme-Anzeige, roter Rahmen
@@ -219,7 +231,7 @@ Jede Einstellung zeigt ein Bild, was sie bewirkt. Liegt die Maus darauf, spielt 
 - Speicherorte für Videos, Screenshots und Aufgaben
 - YouTube an- und abmelden
 
-Schließt du das Fenster, läuft das Programm neben der Uhr weiter, sonst gäbe es keine Shortcuts mehr. Ein Doppelklick auf das Symbol öffnet es, Rechtsklick → „Beenden“ schließt es ganz.
+Schließt du das Menü, läuft das Programm neben der Uhr weiter, sonst gäbe es keine Shortcuts mehr. Ganz beenden: Rechtsklick auf das Symbol → „Beenden“ oder „Programm beenden“ in den Einstellungen.
 
 Beim allerersten Start geht das Menü von selbst auf. Danach startet das Programm nur als Symbol neben der Uhr, das lässt sich in den Einstellungen abschalten.
 
@@ -241,7 +253,8 @@ Beim allerersten Start geht das Menü von selbst auf. Danach startet das Program
 | Datei | Aufgabe |
 |---|---|
 | `main.py` | Ablauf, Symbol neben der Uhr, verbindet alles |
-| `ui.py` | Fenster, Meldungen, Dialoge |
+| `overlay.py` | das Menü mit allen Seiten |
+| `ui.py` | Meldungen, Dialoge, Bedienteile |
 | `capture.py` | Aufnahme und Erkennung der Chrome-Bereiche |
 | `audio.py` | Computer-Ton und Mikro |
 | `videoeditor.py` | Videos bearbeiten |
@@ -265,7 +278,8 @@ Beim allerersten Start geht das Menü von selbst auf. Danach startet das Program
 
 - Ohne NVIDIA-Karte funktionieren Aufnahme, Verkleinern und Shorts nicht.
 - Spiele im exklusiven Vollbild und Programme mit Administratorrechten sind nicht getestet.
-- Nutzt die NVIDIA-App denselben Shortcut, muss er in einem der beiden Programme geändert werden.
+- Das Overlay der NVIDIA-App liegt ab Werk ebenfalls auf Alt+Z. Läuft beides, muss der Shortcut in einem der beiden Programme geändert werden.
+- Über Spielen im exklusiven Vollbild erscheint das Menü womöglich nicht. Randloses Fenster ist die sichere Wahl.
 - Die Oberfläche gibt es nur auf Deutsch.
 - Die Bereiche von Chrome hängen von dessen Aufbau ab. Nach einem großen Chrome-Update kann eine Anpassung nötig sein.
 

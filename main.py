@@ -19,6 +19,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 import capture
 import media
+import overlay
 import settings as store
 import tasks
 import ui
@@ -64,11 +65,10 @@ class App(QObject):
         self.settings = store.load()
         self.account = youtube.Account(store.FOLDER)
         self.keys = Hotkeys()
-        self.window = ui.MainWindow(self.settings, self.keys, self.account)
         self.badge = ui.RecordingBadge()
         self.frame = ui.RecordingFrame()
         self.loading = ui.Loading()
-        self.loading.clicked.connect(self.show_window)
+        self.loading.clicked.connect(lambda: self.show_window())
         self.watched = None     # Arbeit, die die Ladeanzeige gerade zeigt
         self.snipper = SnipOverlay(self.keys, self.settings)
         self.recorder = None
@@ -87,7 +87,7 @@ class App(QObject):
         self.note = None
         self.tasks = tasks.TaskPage(self.settings, self._note_key)
         self.tasks.new_clicked.connect(lambda: self.write_task(None))
-        self.window.tabs.insertTab(2, self.tasks, "Aufgaben")
+        self.window = overlay.Overlay(self.settings, self.keys, self.account, self.tasks)
 
         self.keys.triggered.connect(self._hotkey)
         self.keys.quick_pressed.connect(self._quick)
@@ -96,11 +96,13 @@ class App(QObject):
         self.chimed.connect(self._start)
         self.snipper.done.connect(self._snipped)
         w = self.window
-        w.record_clicked.connect(lambda: self.toggle(self.active))
+        w.record_clicked.connect(self._record_from_window)
+        w.note_clicked.connect(self._note_hotkey)
         w.snip_clicked.connect(self._snip_from_window)
         w.settings_changed.connect(self._apply)
         w.video_action.connect(self.video_action)
-        w.edited.connect(self._save_edit)
+        w.picture_action.connect(self.picture_action)
+        w.cut.edited.connect(self._save_edit)
         w.youtube_clicked.connect(self._youtube_button)
         w.preview.connect(self._preview)
         w.quit_requested.connect(self.quit)
@@ -109,7 +111,7 @@ class App(QObject):
         self.icons = [ui.app_icon(), ui.app_icon("#ff2d3c", 26), ui.app_icon("#5c1a20", 26)]
         self.tray = QSystemTrayIcon(self.icons[0], toolTip=NAME)
         menu = QMenu()
-        menu.addAction("Öffnen", self.show_window)
+        menu.addAction("Öffnen", lambda: self.show_window())
         self.tray_record = menu.addAction("Aufnahme starten", lambda: self.toggle(self.active))
         menu.addAction("Screenshot", self.snipper.start)
         menu.addSeparator()
@@ -120,7 +122,6 @@ class App(QObject):
         self.tray.show()
 
         self.tray_hint = None
-        w.closed.connect(lambda: self._show_tray_hint("Läuft im Hintergrund weiter"))
 
         self.timer = QTimer(self, interval=200, timeout=self._tick)
         self.timer.start()
@@ -166,13 +167,13 @@ class App(QObject):
         self.toast = ui.Toast("So sehen deine Meldungen aus", "Zum Beispiel nach einer Aufnahme oder einem Screenshot.")
 
     def _show_tray_hint(self, title):
-        """Zeigt mit einem Pfeil, wo das Programm nach dem Schließen des Fensters zu finden ist."""
+        """Zeigt mit einem Pfeil, wo das Programm zu finden ist."""
         if self.tray_hint:
             self.tray_hint.close()
         if self.settings["tray_hint"]:
-            self.tray_hint = ui.TrayHint(self.tray, title, "Das Symbol sitzt hier unten rechts neben der Uhr, auch wenn du das Fenster "
-                                         "schließt. Siehst du es nicht, klick auf den kleinen Pfeil ⌃ und zieh es neben die Uhr.\n"
-                                         "Doppelklick darauf = öffnen, Rechtsklick = beenden.", self._no_tray_hint)
+            self.tray_hint = ui.TrayHint(self.tray, title, f"{label(next((c for c in self.settings['key_menu'] if c), None))} öffnet das Menü. " * any(self.settings["key_menu"])
+                                         + "Das Symbol sitzt hier unten rechts neben der Uhr. Siehst du es nicht, klick auf den kleinen "
+                                         "Pfeil ⌃ und zieh es neben die Uhr.\nDoppelklick darauf = öffnen, Rechtsklick = beenden.", self._no_tray_hint)
 
     def _no_tray_hint(self):
         self.window.hint.setChecked(False)
@@ -198,7 +199,7 @@ class App(QObject):
         if s["autostart"] is not None:
             store.set_autostart(s["autostart"])
         ui.Toast.place, ui.Toast.seconds = s["toast_place"], s["toast_seconds"]
-        bindings = [(name, combo) for name in ("record", "sound", "mic", "snip", "note") for combo in s[f"key_{name}"]]
+        bindings = [(name, combo) for name in ("record", "sound", "mic", "snip", "note", "menu") for combo in s[f"key_{name}"]]
         if s["two_keys"]:
             bindings += [("screen", combo) for combo in s["key_screen"]]
         if s["replace_snipping"]:
@@ -211,9 +212,13 @@ class App(QObject):
         self._tick()
 
     def _hotkey(self, name):
-        if name == "record":
-            window = capture.foreground_window() or (self.active if self.window.isActiveWindow() else None)
-            self.toggle(window, "fenster" if self.settings["two_keys"] else None)
+        if name == "menu":
+            self.window.leave() if self.window.isVisible() and not self.window.leaving else self.show_window()
+        elif name in ("record", "screen") and self.window.isVisible():  # erst das Menü weg, dann aufnehmen
+            self._without_menu(lambda: self.toggle(self.active, "bildschirm" if name == "screen" else
+                                                   "fenster" if self.settings["two_keys"] else None))
+        elif name == "record":
+            self.toggle(capture.foreground_window(), "fenster" if self.settings["two_keys"] else None)
         elif name == "screen":
             self.toggle(None, "bildschirm")
         elif name == "snip":
@@ -379,14 +384,15 @@ class App(QObject):
     def video_action(self, action, path):
         name = Path(path).name
         if action in ("edit", "short"):
+            if self.window.cut.unsaved():  # erst zeigen, worum es bei der Frage geht
+                self.show_window(overlay.CUT)
             try:
-                self.window.open_video(path)
+                if self.window.cut.open(path, action == "short"):
+                    self.show_window(overlay.CUT)
             except (RuntimeError, KeyError, ValueError) as e:
                 self._error(name, str(e))
-                return
-            self.window.editor.set_short(action == "short")
-            self.show_window()
         elif action == "folder":
+            self.window.hide()
             ui.show_in_folder(path)
         elif action == "note":
             self.write_task(Path(path))
@@ -399,6 +405,9 @@ class App(QObject):
         short = bool(project.short)
         job = self.run_job("Short" if short else "Bearbeiten", lambda job: videoeditor.export(path, project, replace, job),
                            self._short_done if short else lambda out: self._edit_done(out, path))
+        if replace:
+            self.window.cut.busy.add(path)
+            job.finished.connect(lambda: self.window.cut.busy.discard(path))
         self._watch("Short wird erstellt" if short else "Video wird erstellt", job)
 
     def _edit_done(self, path, source):
@@ -440,6 +449,7 @@ class App(QObject):
 
     def _open(self, dialog, on_accept):
         """Zeigt einen Dialog, ohne den Rest zu sperren: Screenshots, Meldungen und Aufnahme gehen weiter."""
+        self.window.hide()
         dialog.setStyleSheet(ui.STYLE + (ui.UPLOAD_STYLE if isinstance(dialog, ui.UploadDialog) else ""))
         ui.dark_title(dialog)
         self.dialogs.add(dialog)
@@ -491,8 +501,7 @@ class App(QObject):
     # --- Screenshots
 
     def _snip_from_window(self):
-        self.window.hide()
-        QTimer.singleShot(250, self.snipper.start)
+        self._without_menu(self.snipper.start)
 
     def _snipped(self, image, app):
         if self.settings["snip_beep"] and not self.recorder:  # sonst wäre der Ton im Video
@@ -510,6 +519,7 @@ class App(QObject):
 
     def _picture_toast(self, title, path, image, copied):
         self.last = path
+        self.window.refresh_pictures()
         state = "✓ In der Zwischenablage, einfügen mit Strg+V" if copied else "✗ Nicht in der Zwischenablage! Ein anderes Programm blockiert sie."
         actions = [("Bearbeiten", lambda: self.edit(path), "Leertaste"), ("Löschen", lambda: self._delete_picture(path), "Entf"),
                    ("Ordner", lambda: ui.show_in_folder(path), "P")]
@@ -546,10 +556,35 @@ class App(QObject):
     def _delete_picture(self, path):
         gone = QFile.moveToTrash(str(path))
         ok = gone[0] if isinstance(gone, tuple) else gone
+        self.window.refresh_pictures()
         self.toast = ui.Toast("Screenshot gelöscht" if ok else "Screenshot nicht gelöscht",
-                              "Er liegt im Papierkorb. In der Zwischenablage ist er noch." if ok else "Die Datei wird gerade benutzt.")
+                              "Er liegt im Papierkorb." if ok else "Die Datei wird gerade benutzt.")
+
+    def picture_action(self, action, path):
+        """Knöpfe auf der Seite „Screenshots“."""
+        path = Path(path)
+        if not path.exists():
+            self.window.refresh_pictures()
+        elif action == "edit":
+            self.edit(path)
+        elif action == "note":
+            self.write_task(path)
+        elif action == "folder":
+            self.window.hide()
+            ui.show_in_folder(path)
+        elif action == "delete":
+            self._delete_picture(path)
+        elif action == "copy":
+            copied = copy_image(image := QImage(str(path)))
+            self.toast = ui.Toast("Kopiert" if copied else "Nicht kopiert",
+                                  "Einfügen mit Strg+V" if copied else "Ein anderes Programm blockiert die Zwischenablage.", image)
 
     def edit(self, path):
+        self.window.hide()
+        for editor in self.editors:
+            if editor.path == Path(path):
+                ui.bring_front(editor)
+                return
         editor = Editor(path)
         editor.setStyleSheet(ui.STYLE + "Editor{background:#101216}")
         editor.setWindowIcon(ui.app_icon())
@@ -613,22 +648,39 @@ class App(QObject):
 
     def _task_saved(self, folder):
         self.window.refresh_videos()
+        self.window.refresh_pictures()
         self.tasks.refresh()
         task = tasks.read(folder)
-        show = lambda: (self.window.tabs.setCurrentWidget(self.tasks), self.show_window())
+        show = lambda: self.show_window(overlay.TASKS)
         self.toast = ui.Toast("Aufgabe gespeichert", f"{task.kind}: {task.title}", on_click=show,
                               buttons=[("Für Claude kopieren", lambda: self.tasks.copy([task])), ("Alle Aufgaben", show),
                                        ("Ordner", lambda: ui.show_in_folder(folder / tasks.NOTE))])
 
     # --- Programm
 
-    def show_window(self):
-        self.window.show()
-        self.window.setWindowState(self.window.windowState() & ~ui.Qt.WindowState.WindowMinimized)
-        self.window.activateWindow()
+    def show_window(self, page=None):
+        """Öffnet das Overlay, auf Wunsch gleich auf einer bestimmten Seite."""
+        self._tick()
+        self.window.open(self.recorder.target if self.recorder else self.active, page, bool(self.recorder))
         self._tick()
 
+    def _without_menu(self, action):
+        """Blendet das Menü aus und macht dann weiter, damit es nicht mit im Bild ist."""
+        self.window.vanish()
+        QTimer.singleShot(250, action)
+
+    def _record_from_window(self):
+        if self.recorder:
+            self.stop()
+        else:
+            self._without_menu(lambda: self.toggle(self.active))
+
     def quit(self):
+        if self.window.cut.unsaved():  # im Overlay liegt noch eine angefangene Bearbeitung
+            self.show_window(overlay.CUT)
+            self.window.cut.editor.leave()
+            if self.window.cut.editor or self.jobs:
+                return
         self.quitting = True
         if self.recorder:
             self.stop()  # erst fertig speichern, _saved beendet dann
