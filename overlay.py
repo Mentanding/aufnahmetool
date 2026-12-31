@@ -744,6 +744,8 @@ class Overlay(QWidget):
     record_clicked = Signal()
     snip_clicked = Signal()
     note_clicked = Signal()
+    issue_clicked = Signal()
+    github_clicked = Signal()
     settings_changed = Signal()
     video_action = Signal(str, str)  # Aktion, Pfad
     picture_action = Signal(str, str)
@@ -755,10 +757,10 @@ class Overlay(QWidget):
     PAD = 30
     OVER = Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool | Qt.WindowType.WindowStaysOnTopHint
 
-    def __init__(self, settings, keys, account, tasks):
+    def __init__(self, settings, keys, account, hub, tasks):
         super().__init__(None, self.OVER)
         self.framed = False     # gerade ein normales Fenster statt des Overlays
-        self.settings, self.keys, self.account, self.tasks = settings, keys, account, tasks
+        self.settings, self.keys, self.account, self.hub, self.tasks = settings, keys, account, hub, tasks
         self.setWindowTitle("Aufnahmetool")
         self.setStyleSheet(STYLE)
         self.back = None        # unscharfer Hintergrund
@@ -781,14 +783,14 @@ class Overlay(QWidget):
         self.bug.setFixedSize(136, 30)
         self.body = QStackedWidget(self.deck)
         self.videos = Gallery([("edit", "\ue70f", "Öffnen und bearbeiten"), ("note", "\ue73a", "Aufgabe schreiben"),
-                               ("youtube", "\ue898", "Auf YouTube hochladen"), ("short", "\ue8ea", "Short erstellen"),
+                               ("issue", "\ueccb", "Als GitHub-Issue senden"), ("youtube", "\ue898", "Auf YouTube hochladen"), ("short", "\ue8ea", "Short erstellen"),
                                ("compress", "\ue73f", "Verkleinern"), ("folder", "\ue8b7", "Im Ordner zeigen")],
                               "Noch keine Videos. Starte eine Aufnahme, dann erscheint sie hier.", "vorschau", False)
         self.cut = CutPage()
         self.cut.action.connect(self.video_action)
         self.cut.back.connect(lambda: self.show_page(VIDEOS))
         self.pictures = Gallery([("edit", "\ue70f", "Öffnen und bearbeiten"), ("copy", "\ue8c8", "Kopieren"), ("note", "\ue73a", "Aufgabe schreiben"),
-                                 ("folder", "\ue8b7", "Im Ordner zeigen"), ("delete", "\ue74d", "In den Papierkorb")],
+                                 ("issue", "\ueccb", "Als GitHub-Issue senden"), ("folder", "\ue8b7", "Im Ordner zeigen"), ("delete", "\ue74d", "In den Papierkorb")],
                                 "Noch keine Screenshots. Mach einen, dann erscheint er hier.", "vorschau_bilder", True)
         self.videos.action.connect(self.video_action)
         self.pictures.action.connect(self.picture_action)
@@ -1083,6 +1085,8 @@ class Overlay(QWidget):
     def _fill(self):
         if self.page == PICTURES:
             self.pictures.fill(Path(self.settings["picture_dir"]).glob("*.png"))
+        elif self.page == SETTINGS and not self.hub.known:
+            self.hub.refresh()
         elif self.page in (VIDEOS, CUT):
             (self.videos if self.page == VIDEOS else self.cut).fill(
                 f for f in Path(self.settings["video_dir"]).rglob("*.mp4") if not f.name.startswith("."))
@@ -1107,9 +1111,10 @@ class Overlay(QWidget):
         row.setSpacing(10)
         self.snip = Quick("\ue722", "Screenshot", self.snip_clicked.emit)
         self.write = Quick("\ue73a", "Aufgabe", self.note_clicked.emit)
+        self.issue = Quick("\ueccb", "GitHub-Issue", self.issue_clicked.emit)
         self.sound = Quick(ui.SPEAKER, "Ton", lambda: self._set("sound", self.sound.isChecked()), ui.SPEAKER_OFF)
         self.mic = Quick(ui.MIC, "Mikro", lambda: self._set("mic_on", self.mic.isChecked()), ui.MIC_OFF)
-        for b in (self.snip, self.write, self.sound, self.mic):
+        for b in (self.snip, self.write, self.issue, self.sound, self.mic):
             row.addWidget(b)
         left.addLayout(row)
         left.addStretch()
@@ -1228,6 +1233,7 @@ class Overlay(QWidget):
             button.show_key(self._keys_of(key))
         self.snip.show_key(self._keys_of("key_snip") or "Win+Shift+S" * s["replace_snipping"])
         self.write.show_key(self._keys_of("key_note"))
+        self.issue.show_key(self._keys_of("key_issue"))
 
     def _keys_of(self, key):
         return labels(self.settings[key]) if any(self.settings[key]) else ""
@@ -1306,7 +1312,8 @@ class Overlay(QWidget):
         head("Shortcuts", "Taste anklicken, dann die neue drücken. ⌫ entfernt sie.")
         for text, key, kind in (("Menü öffnen", "key_menu", "menu"), ("Fenster aufnehmen", "key_record", "fenster"),
                                 ("Bildschirm aufnehmen", "key_screen", "bildschirm"), ("Ton stumm", "key_sound", "sound"),
-                                ("Mikro stumm", "key_mic", "mic"), ("Screenshot", "key_snip", "snip"), ("Aufgabe schreiben", "key_note", "note")):
+                                ("Mikro stumm", "key_mic", "mic"), ("Screenshot", "key_snip", "snip"), ("Aufgabe schreiben", "key_note", "note"),
+                                ("GitHub-Issue", "key_issue", "issue")):
             fields = QWidget()
             pair = QHBoxLayout(fields)
             pair.setContentsMargins(0, 0, 0, 0)
@@ -1329,11 +1336,16 @@ class Overlay(QWidget):
             b = QPushButton("Ändern …")
             b.clicked.connect(lambda _=False, w=where, n=text, k=key: self._folder(w, n, k))
             line(QLabel(icon, objectName="badge", alignment=CENTER), where, b)
-        head("YouTube")
-        self.yt_state = QLabel(objectName="dim")
+        head("Konten")
+        self.yt_state = QLabel()
         self.yt_button = QPushButton(clicked=lambda: self.youtube_clicked.emit())
         line(QLabel("\uf5b0", objectName="youtube", alignment=CENTER), self.yt_state, self.yt_button)
+        self.hub_state = QLabel()
+        self.hub_button = QPushButton(clicked=lambda: self.github_clicked.emit())
+        line(QLabel("\ueccb", objectName="badge", alignment=CENTER), self.hub_state, self.hub_button)
         self.refresh_youtube()
+        self._refresh_github()
+        self.hub.changed.connect(self._refresh_github)
         left.addStretch()
         left.addWidget(QPushButton("Programm beenden", objectName="flat", clicked=lambda: self.quit_requested.emit()))
 
@@ -1385,8 +1397,15 @@ class Overlay(QWidget):
 
     def refresh_youtube(self):
         on = self.account.logged_in
-        self.yt_state.setText(f"Angemeldet als {self.account.channel}" if on else "Nicht angemeldet")
+        self._show_account(self.yt_state, "YouTube", self.account.channel if on else "")
         self.yt_button.setText("Abmelden" if on else "Anmelden …")
+
+    def _refresh_github(self):
+        self._show_account(self.hub_state, "GitHub", self.hub.user)
+        self.hub_button.setText("Abmelden" if self.hub.user else "Anmelden …")
+
+    def _show_account(self, label, name, user):
+        label.setText(f"{name}<br><span style='color:#8b92a1; font-size:11px'>{escape(user) if user else 'Nicht angemeldet'}</span>")
 
     # --- laufende Arbeiten
 

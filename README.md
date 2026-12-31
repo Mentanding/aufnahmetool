@@ -10,7 +10,7 @@ Die Bilder zeigen die echte Oberfläche mit Beispielinhalten.
 
 ## Inhalt
 
-[Voraussetzungen](#voraussetzungen) · [Installation](#installation) · [Shortcuts](#shortcuts) · [Menü](#menü) · [Aufnehmen](#aufnehmen) · [Screenshots](#screenshots) · [Aufgaben](#aufgaben) · [Bild bearbeiten](#bild-bearbeiten) · [Videos bearbeiten](#videos-bearbeiten) · [Videos verkleinern](#videos-verkleinern) · [Short erstellen](#short-erstellen) · [YouTube](#auf-youtube-hochladen) · [Einstellungen](#einstellungen) · [Fehler melden](#fehler-melden) · [Datenschutz](#datenschutz) · [Technik](#so-funktioniert-es) · [Grenzen](#bekannte-grenzen)
+[Voraussetzungen](#voraussetzungen) · [Installation](#installation) · [Shortcuts](#shortcuts) · [Menü](#menü) · [Aufnehmen](#aufnehmen) · [Screenshots](#screenshots) · [Aufgaben](#aufgaben) · [GitHub-Issues](#github-issues) · [Bild bearbeiten](#bild-bearbeiten) · [Videos bearbeiten](#videos-bearbeiten) · [Videos verkleinern](#videos-verkleinern) · [Short erstellen](#short-erstellen) · [YouTube](#auf-youtube-hochladen) · [Einstellungen](#einstellungen) · [Fehler melden](#fehler-melden) · [Datenschutz](#datenschutz) · [Technik](#so-funktioniert-es) · [Grenzen](#bekannte-grenzen)
 
 ## Voraussetzungen
 
@@ -18,6 +18,7 @@ Die Bilder zeigen die echte Oberfläche mit Beispielinhalten.
 - NVIDIA-Grafikkarte. Aufgenommen wird mit ihrem Videochip (NVENC). Kleine Dateien und die Videobearbeitung brauchen AV1, also eine Karte ab der RTX-40-Reihe. Ältere nehmen in H.264 auf.
 - Nur für den Quellcode: Python 3.13
 - Nur für den Quellcode: [ffmpeg](https://www.gyan.dev/ffmpeg/builds/) ab Version 8 in der „full“-Fassung, erreichbar über den `PATH`. Benötigt werden unter anderem `gfxcapture`, `h264_nvenc` und `av1_nvenc`.
+- Nur für den Quellcode: [gh](https://cli.github.com) ab Version 2.108, für GitHub-Issues
 
 ## Installation
 
@@ -49,6 +50,7 @@ Das Ergebnis liegt in `dist\Aufnahmetool\Aufnahmetool.exe`. Läuft das Programm 
 | Strg+F10 | Computer-Ton stumm, auch während der Aufnahme |
 | Strg+F11 | Mikro stumm, auch während der Aufnahme |
 | Strg+F7 | Aufgabe zur letzten Aufnahme oder zum letzten Screenshot schreiben |
+| Strg+F6 | GitHub-Issue zur letzten Aufnahme oder zum letzten Screenshot schreiben |
 | Win+Shift+S oder Druck | Screenshot (ersetzt das Snipping-Tool von Windows, abschaltbar) |
 
 Jede Funktion kann bis zu zwei eigene Shortcuts haben. In den Einstellungen den Shortcut anklicken und die neuen Tasten drücken. Rücktaste entfernt ihn, Esc bricht ab.
@@ -156,6 +158,24 @@ Die erste Zeile wird der Titel. Ob es ein Bug, eine Änderung oder eine Anpassun
 
 **Weitergeben.** „Für Claude kopieren“ legt den Auftrag mit den Ordnern in die Zwischenablage. Steht in der `aufgabe.md` „Status: erledigt“, wandert die Aufgabe in der Liste von selbst unter „Erledigt“.
 
+## GitHub-Issues
+
+Ein Issue ist ein Eintrag in der Fehlerliste eines GitHub-Projekts. Du legst es direkt aus dem Aufnahmetool an, samt Video oder Bild:
+
+1. Aufnehmen oder einen Screenshot machen.
+2. **Strg+F6** drücken. Läuft die Aufnahme noch, stoppt sie dabei.
+3. Aufschreiben, was los ist, das Repo wählen und mit **Strg+Enter** absenden.
+
+<img src="docs/bilder/github-issue.png" width="640" alt="GitHub-Issue zur Aufnahme schreiben">
+
+**Anmelden.** Beim ersten Mal bekommst du einen kurzen Code, den du auf GitHub eingibst. Danach siehst du alle Repos, in die du schreiben darfst. Das zuletzt gewählte ist beim nächsten Mal wieder eingestellt. Unter dem Repo steht, ob es öffentlich ist, denn dort kann jeder Text und Aufnahme sehen.
+
+**Video.** GitHub nimmt überall mindestens 10 MB an. Größere Videos bekommen deshalb eine kleinere Kopie, dein Original bleibt unverändert, wo es ist. Das reicht für Videos bis etwa 4 Minuten.
+
+**Aus Aufgaben Issues machen.** Unter „Aufgaben“ schickt der runde Knopf eine einzelne Aufgabe zu GitHub, „Alle offenen zu GitHub“ alle auf einmal. Die Aufgaben bleiben in der Liste und merken sich ihre Nummer, so entsteht nichts doppelt.
+
+**Weitergeben.** Nach dem Absenden legt „Für Claude kopieren“ den fertigen Auftrag mit den Links in die Zwischenablage.
+
 ## Bild bearbeiten
 
 <img src="docs/bilder/editor.png" width="700" alt="Bildbearbeitung">
@@ -242,7 +262,7 @@ Jede Einstellung zeigt ein Bild, was sie bewirkt. Liegt die Maus darauf, spielt 
 - Platz und Dauer der Meldungen, auf Wunsch bis man sie schließt
 - Mit Windows starten
 - Speicherorte für Videos, Screenshots und Aufgaben
-- YouTube an- und abmelden
+- YouTube und GitHub an- und abmelden
 
 Schließt du das Menü, läuft das Programm neben der Uhr weiter, sonst gäbe es keine Shortcuts mehr. Ganz beenden: Rechtsklick auf das Symbol → „Beenden“ oder „Programm beenden“ in den Einstellungen.
 
@@ -264,10 +284,11 @@ Ohne das Programm geht es [hier](https://github.com/Mentanding/aufnahmetool/issu
 
 ## Datenschutz
 
-- Keine Werbung, keine Statistik, kein eigener Server. Ins Internet geht das Programm nur für YouTube, und nur wenn du dich anmeldest oder hochlädst.
+- Keine Werbung, keine Statistik, kein eigener Server. Ins Internet geht das Programm nur für YouTube und GitHub, und nur wenn du dich anmeldest, etwas hochlädst oder die Seite mit deinen Konten öffnest.
 - „Fehler melden“ öffnet GitHub im Browser. Eingetragen sind nur dein Text und die Versionen von Programm und Windows. Abgeschickt wird erst, wenn du es dort tust.
 - Dein Google-Passwort gibst du im Browser bei Google ein, das Programm sieht es nie.
 - Den Zugang zu YouTube verschlüsselt Windows für dein Benutzerkonto. Er liegt mit den Einstellungen unter `%APPDATA%\Aufnahmetool`, nicht im Projektordner. „Abmelden“ widerruft ihn bei Google.
+- Die Anmeldung bei GitHub macht [gh](https://cli.github.com), GitHubs eigenes Programm. Es liegt bei und verwahrt den Zugang in der Anmeldeinformationsverwaltung von Windows. Hast du gh schon benutzt, gilt dieselbe Anmeldung, „Abmelden“ meldet dann auch dort ab.
 - Für die Shortcuts liest das Programm Tastendrücke mit, vergleicht sie aber nur mit den eingestellten Kombinationen und speichert sie nicht.
 
 ## So funktioniert es
@@ -287,6 +308,7 @@ Ohne das Programm geht es [hier](https://github.com/Mentanding/aufnahmetool/issu
 | `snip.py` | Screenshots und Zwischenablage |
 | `editor.py` | Bildbearbeitung |
 | `tasks.py` | Aufgabenliste |
+| `issues.py` | GitHub-Anmeldung und Issues |
 | `hotkeys.py` | Shortcuts |
 | `youtube.py` | Anmeldung und Upload |
 | `settings.py` | Einstellungen laden und speichern |

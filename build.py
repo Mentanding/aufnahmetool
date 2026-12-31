@@ -12,6 +12,7 @@ DIST = HERE / (sys.argv[1] if len(sys.argv) > 1 else "dist")  # anderer Ordner, 
 app = QGuiApplication(sys.argv)
 import comtypes.client
 
+import issues
 import ui
 
 comtypes.client.GetModule("UIAutomationCore.dll")  # erzeugt comtypes.gen, damit es mit eingepackt wird
@@ -27,3 +28,5 @@ target = DIST / "Aufnahmetool" / "ffmpeg"
 target.mkdir(exist_ok=True)
 for name in ("ffmpeg", "ffprobe"):  # mitliefern, damit das Programm nicht von der installierten Fassung abhängt
     shutil.copy2(Path(shutil.which(name)).resolve(), target / f"{name}.exe")
+(DIST / "Aufnahmetool" / "gh").mkdir(exist_ok=True)
+shutil.copy2(issues._exe(), DIST / "Aufnahmetool" / "gh" / "gh.exe")

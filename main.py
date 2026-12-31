@@ -18,6 +18,7 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 import capture
+import issues
 import media
 import overlay
 import settings as store
@@ -83,11 +84,13 @@ class App(QObject):
         self.titles = {}        # Aufnahme oder Screenshot -> Titel des Fensters darauf
         self.recorded_title = ""
         self.last = None        # letzte Aufnahme oder letzter Screenshot, zu dem noch keine Aufgabe gehört
-        self.note_next = False  # nach dem Speichern gleich die Aufgabe schreiben
+        self.note_next = None  # was nach dem Speichern gleich geschrieben wird: write_task oder write_issue
         self.note = None
         self.tasks = tasks.TaskPage(self.settings, self._note_key)
         self.tasks.new_clicked.connect(lambda: self.write_task(None))
-        self.window = overlay.Overlay(self.settings, self.keys, self.account, self.tasks)
+        self.tasks.issue_wanted.connect(self._send_tasks)
+        self.hub = issues.Hub()
+        self.window = overlay.Overlay(self.settings, self.keys, self.account, self.hub, self.tasks)
 
         self.keys.triggered.connect(self._hotkey)
         self.keys.quick_pressed.connect(self._quick)
@@ -97,7 +100,9 @@ class App(QObject):
         self.snipper.done.connect(self._snipped)
         w = self.window
         w.record_clicked.connect(self._record_from_window)
-        w.note_clicked.connect(self._note_hotkey)
+        w.note_clicked.connect(lambda: self._note_hotkey(self.write_task))
+        w.issue_clicked.connect(lambda: self._note_hotkey(self.write_issue))
+        w.github_clicked.connect(self._github_button)
         w.snip_clicked.connect(self._snip_from_window)
         w.settings_changed.connect(self._apply)
         w.video_action.connect(self.video_action)
@@ -199,7 +204,7 @@ class App(QObject):
         if s["autostart"] is not None:
             store.set_autostart(s["autostart"])
         ui.Toast.place, ui.Toast.seconds = s["toast_place"], s["toast_seconds"]
-        bindings = [(name, combo) for name in ("record", "sound", "mic", "snip", "note", "menu") for combo in s[f"key_{name}"]]
+        bindings = [(name, combo) for name in ("record", "sound", "mic", "snip", "note", "issue", "menu") for combo in s[f"key_{name}"]]
         if s["two_keys"]:
             bindings += [("screen", combo) for combo in s["key_screen"]]
         if s["replace_snipping"]:
@@ -227,7 +232,9 @@ class App(QObject):
         elif name == "snip":
             self.snipper.start()
         elif name == "note":
-            self._note_hotkey()
+            self._note_hotkey(self.write_task)
+        elif name == "issue":
+            self._note_hotkey(self.write_issue)
         else:
             key = {"sound": "sound", "mic": "mic_on"}[name]
             self.settings[key] = not self.settings[key]
@@ -333,7 +340,7 @@ class App(QObject):
         self._tick()
 
     def _saved(self):
-        self.saving = self.note_next = False
+        self.saving, self.note_next = False, None
         self._tick()
         if self.quitting:
             self.quit()
@@ -345,14 +352,14 @@ class App(QObject):
         self.last = path
         self.titles[path] = self.recorded_title
         if self.note_next:
-            self.write_task(path)
+            self.note_next(path)
             return
         info = media.probe(path)
         self.toast = ui.Toast("Aufnahme gespeichert",
                               f"{path.name}\n{ui.clock(info['duration'])}  ·  {ui.human_size(info['size'])}",
                               ui.frame_at(path), on_click=lambda: self.video_action("edit", str(path)), first=self._note_button(path),
                               buttons=[(text, lambda a=a: self.video_action(a, str(path))) for text, a in
-                                       (("Bearbeiten", "edit"), ("YouTube", "youtube"), ("Short", "short"), ("Ordner", "folder"))])
+                                       (("Bearbeiten", "edit"), ("YouTube", "youtube"), ("Short", "short"), ("Issue", "issue"), ("Ordner", "folder"))])
 
     def _hold(self, on):
         """Während einer Aufnahme hat sie die Grafikkarte für sich allein."""
@@ -399,6 +406,8 @@ class App(QObject):
             ui.show_in_folder(path)
         elif action == "note":
             self.write_task(Path(path))
+        elif action == "issue":
+            self.write_issue(Path(path))
         elif action == "compress":
             self.run_job("Verkleinern", lambda job: media.compress(path, job), lambda r: self._compressed(path, r))
         elif action == "youtube":
@@ -526,7 +535,7 @@ class App(QObject):
         state = "✓ In der Zwischenablage, einfügen mit Strg+V" if copied else "✗ Nicht in der Zwischenablage! Ein anderes Programm blockiert sie."
         actions = [("Bearbeiten", lambda: self.edit(path), "Leertaste"), ("Löschen", lambda: self._delete_picture(path), "Entf"),
                    ("Ordner", lambda: ui.show_in_folder(path), "P")]
-        buttons = list(actions)
+        buttons = [*actions, ("Issue", lambda: self.write_issue(path))]
         if not copied:
             buttons.insert(0, ("Nochmal kopieren", lambda: self._picture_toast(title, path, image, copy_image(image))))
         self.toast = self.quick_toast = ui.Toast(f"{title}  ·  {image.width()} × {image.height()}", state, image, buttons,
@@ -572,6 +581,8 @@ class App(QObject):
             self.edit(path)
         elif action == "note":
             self.write_task(path)
+        elif action == "issue":
+            self.write_issue(path)
         elif action == "folder":
             self.window.step_aside()
             ui.show_in_folder(path)
@@ -613,14 +624,14 @@ class App(QObject):
         key = self._note_key() if any(self.settings["key_note"]) else ""
         return project and (f"Aufgabe für {project} schreiben", lambda: self.write_task(path), key)
 
-    def _note_hotkey(self):
-        """Aufgabe zur letzten Aufnahme. Läuft noch eine, wird sie erst beendet."""
+    def _note_hotkey(self, write):
+        """Aufgabe oder Issue zur letzten Aufnahme. Läuft noch eine, wird sie erst beendet."""
         if self.recorder or self.saving:
-            self.note_next = True
+            self.note_next = write
             if self.recorder:
                 self.stop()
         elif not self.starting:
-            self.write_task(self.last if self.last and self.last.exists() else None)
+            write(self.last if self.last and self.last.exists() else None)
 
     def write_task(self, media, text=""):
         """Öffnet das Fenster zum Aufschreiben. Das Projekt ergibt sich aus dem aufgenommenen Fenster."""
@@ -658,6 +669,75 @@ class App(QObject):
         self.toast = ui.Toast("Aufgabe gespeichert", f"{task.kind}: {task.title}", on_click=show,
                               buttons=[("Für Claude kopieren", lambda: self.tasks.copy([task])), ("Alle Aufgaben", show),
                                        ("Ordner", lambda: ui.show_in_folder(folder / tasks.NOTE))])
+
+    # --- GitHub
+
+    def _picker(self):
+        return issues.RepoPicker(self.hub, self.run_job, self.settings["issue_repo"])
+
+    def _github_button(self):
+        if self.hub.user:
+            self.run_job("Abmelden", lambda job: self.hub.logout())
+        else:
+            self._open(issues.SendAll([], self._picker()), lambda: None)
+
+    def write_issue(self, media, text="", task=None):
+        """Öffnet das Fenster zum Aufschreiben, der Text geht als Issue zu GitHub. Die Aufnahme bleibt, wo sie ist."""
+        if self.note:
+            ui.bring_front(self.note)
+            return
+        if ui.Toast.current and ui.Toast.current.isVisible():
+            ui.Toast.current.dismiss()
+        self.window.step_aside()
+        self.note = tasks.NoteWindow(media, task=task, text=text, picker=self._picker())
+        self.note.destroyed.connect(lambda: setattr(self, "note", None))
+        self.note.saved.connect(lambda media, kind, text, repo: self._send_issue(media, kind, text, repo, task))
+
+    def _send_issue(self, media, kind, text, repo, task):
+        title = tasks.headline(text)
+
+        def work(job):
+            url = issues.create(repo, kind, title, text, media, job)
+            if task:
+                tasks.set_issue(task, url)
+            return url
+
+        self._keep_repo(repo)
+        self.run_job("GitHub-Issue", work, lambda url: self._issues_done(repo, [url], f"{kind}: {title}"),
+                     lambda error: (self._error("GitHub-Issue", error), self.write_issue(media, text, task)))
+
+    def _send_tasks(self, chosen):
+        if len(chosen) == 1:
+            self.write_issue(chosen[0].media, task=chosen[0])
+            return
+        dialog = issues.SendAll([f"{t.kind}: {t.title}" for t in chosen], self._picker())
+        self._open(dialog, lambda: self._send_all(chosen, dialog.picker.repo()))
+
+    def _send_all(self, chosen, repo):
+        def work(job):
+            urls = []
+            for task in chosen:
+                try:
+                    urls.append(issues.create(repo, task.kind, task.title, task.text, task.media, job))
+                except (RuntimeError, OSError, issues.LoggedOut) as e:
+                    raise RuntimeError(f"{len(urls)} von {len(chosen)} Issues sind angelegt, dann ging es nicht weiter. {e}") from None
+                tasks.set_issue(task, urls[-1])
+            return urls
+
+        self._keep_repo(repo)
+        self.run_job(f"{len(chosen)} GitHub-Issues", work, lambda urls: self._issues_done(repo, urls, ""))
+
+    def _keep_repo(self, repo):
+        self.settings["issue_repo"] = repo
+        store.save(self.settings)
+
+    def _issues_done(self, repo, urls, title):
+        self.tasks.refresh()
+        one = len(urls) == 1
+        look = lambda: ui.open_url(urls[0] if one else f"https://github.com/{repo}/issues")
+        copy = lambda: QApplication.clipboard().setText(issues.for_claude(repo, urls))
+        self.toast = ui.Toast(f"Issue {issues.number(urls[0])} ist auf GitHub" if one else f"{len(urls)} Issues sind auf GitHub",
+                              "\n".join(filter(None, (title, repo))), on_click=look, buttons=[("Für Claude kopieren", copy), ("Ansehen", look)])
 
     # --- Programm
 

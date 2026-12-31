@@ -203,6 +203,10 @@ def open_path(path):
     QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
 
+def open_url(url):
+    QDesktopServices.openUrl(QUrl(url))
+
+
 def show_in_folder(path):
     subprocess.Popen(f'explorer /select,"{Path(path)}"')
 
@@ -435,8 +439,8 @@ class Toast(QWidget):
                     b.clicked.connect(lambda _=False, s=slot: (self.dismiss(), s()))
                 line.addWidget(b)
             outer.addLayout(line)
-        self.setFixedWidth(390)
         self.setStyleSheet(STYLE)
+        self.setFixedWidth(max(390, outer.minimumSize().width()))  # viele Knöpfe brauchen mehr Platz
         self.adjustSize()
 
         area = QGuiApplication.primaryScreen().availableGeometry()

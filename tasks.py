@@ -23,7 +23,7 @@ from marks import key_button
 
 KINDS = {"Bug": "#ff5a67", "Änderung": "#4c9bff", "Anpassung": "#ffb454"}
 NOTE = "aufgabe.md"
-BUG = re.compile(r"\bbugg?|fehler|kaputt|\bnicht (mehr )?(richtig|da|sichtbar)|(geht|gehen|funktionier\w*|klappt|lädt|öffnet)\b.{0,25}\bnicht|"
+BUG = re.compile(r"bug|fehler|kaputt|fix|quatsch|\bmist\b|springt|zittert|\bnicht (mehr )?(richtig|da|sichtbar)|(geht|gehen|funktionier\w*|klappt|lädt|öffnet)\b.{0,25}\bnicht|"
                  r"falsch|hängt|ruckel|verschwind|absturz|abgestürzt|crash|glitch", re.I)
 CHANGE = re.compile(r"änder|\bstatt\b|anstatt|ersetz|austausch|umbau|\banders\b", re.I)
 
@@ -51,6 +51,7 @@ class Task:
     when: str
     done: bool
     media: Path = None
+    issue: str = ""  # Adresse auf GitHub
 
 
 def _safe(name):
@@ -109,7 +110,7 @@ def read(folder):
     media = next((f for f in (folder / facts.get("Video", "video.mp4"), folder / facts.get("Bild", "bild.png")) if f.is_file()), None)
     kind = head and head[1] or "Anpassung"
     return Task(folder, kind, head[2] if head else folder.name, body[2].strip() if len(body) > 2 else "", folder.parent.name,
-                facts.get("Aufgenommen", ""), facts.get("Status", "").lower().startswith("erledigt"), media)
+                facts.get("Aufgenommen", ""), facts.get("Status", "").lower().startswith("erledigt"), media, facts.get("Issue", ""))
 
 
 def read_all(base):
@@ -130,6 +131,12 @@ def set_done(task, done):
     if not n:
         content = content.replace("\n", f"\n\n- Status: {'erledigt' if done else 'offen'}", 1)
     note.write_text(content, "utf-8")
+
+
+def set_issue(task, url):
+    """Merkt sich in der Datei, unter welcher Adresse die Aufgabe auf GitHub steht."""
+    note = task.folder / NOTE
+    note.write_text(re.sub(r"^(- Status:.*)$", rf"\1\n- Issue: {url}", note.read_text("utf-8"), count=1, flags=re.M), "utf-8")
 
 
 def update(task, kind, text):
@@ -218,12 +225,14 @@ class NoteWindow(QWidget):
 
     saved = Signal(object, str, str, str)  # Aufnahme oder None, Art, Text, Projekt
 
-    def __init__(self, media=None, project="", projects=(), task=None, text=""):
-        """task: vorhandene Aufgabe ändern statt eine neue anzulegen. text: schon geschriebener Text."""
+    def __init__(self, media=None, project="", projects=(), task=None, text="", picker=None):
+        """task: vorhandene Aufgabe ändern statt eine neue anzulegen. text: schon geschriebener Text.
+        picker: Auswahl des Repos, dann wird es ein GitHub-Issue statt einer Aufgabe."""
         super().__init__(None, Qt.WindowType.Window | Qt.WindowType.WindowStaysOnTopHint)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setObjectName("root")
-        self.setWindowTitle("Aufgabe ändern" if task else "Aufgabe schreiben")
+        self.picker = picker
+        self.setWindowTitle("GitHub-Issue schreiben" if picker else "Aufgabe ändern" if task else "Aufgabe schreiben")
         self.setWindowIcon(ui.app_icon())
         self.setStyleSheet(ui.STYLE)
         self.media, self.chosen, self.sure = media, bool(task), False
@@ -237,7 +246,8 @@ class NoteWindow(QWidget):
             image = QImage(str(media)) if media.suffix.lower() != ".mp4" else ui.frame_at(media, width=512)
             self.picture.show_image(image)
         left.addWidget(self.picture)
-        self.drop = QPushButton("Ohne Aufnahme speichern", objectName="flat", clicked=self._without, visible=bool(media and not task))
+        self.drop = QPushButton("Ohne Aufnahme senden" if picker else "Ohne Aufnahme speichern", objectName="flat", clicked=self._without,
+                                visible=bool(media and (picker or not task)))
         left.addWidget(self.drop, 0, Qt.AlignmentFlag.AlignLeft)
         left.addStretch()
 
@@ -260,17 +270,20 @@ class NoteWindow(QWidget):
         right.addWidget(self.text, 1)
         self.title = QLabel(objectName="dim")
         right.addWidget(self.title)
-        self.project = QComboBox(editable=True, visible=not task, toolTip="Unter diesem Namen landet die Aufgabe im Ordner")
+        self.project = QComboBox(editable=True, visible=not task and not picker, toolTip="Unter diesem Namen landet die Aufgabe im Ordner")
         self.project.addItems(sorted({*projects, project} - {""}))
         self.project.setCurrentText(project)
         line = QHBoxLayout()
         line.setSpacing(6)
-        if not task:
+        if picker:
+            right.addWidget(picker)
+            picker.changed.connect(self._ready)
+        elif not task:
             line.addWidget(QLabel("Projekt", objectName="dim"))
         line.addWidget(self.project, 1)
         line.addStretch()
         self.cancel = QPushButton("Abbrechen", clicked=self.close)
-        self.save = key_button("Speichern", "Strg+Enter", name="primary", clicked=self._save)
+        self.save = key_button("Absenden" if picker else "Speichern", "Strg+Enter", name="primary", clicked=self._save)
         line.addWidget(self.cancel)
         line.addWidget(self.save)
         right.addLayout(line)
@@ -280,7 +293,7 @@ class NoteWindow(QWidget):
         layout.setSpacing(16)
         layout.addLayout(left)
         layout.addLayout(right, 1)
-        self.resize(760, 330)
+        self.resize(760, 390 if picker else 330)
         for keys in ("Ctrl+Return", "Ctrl+Enter"):
             QShortcut(QKeySequence(keys), self, self._save)
         QShortcut(QKeySequence("Esc"), self, self.close)
@@ -310,9 +323,12 @@ class NoteWindow(QWidget):
         if not self.chosen:
             self.kinds[guess(text)].setChecked(True)
         self.title.setText(f"Titel:  {self.kind()}: {headline(text)}" if text.strip() else "Titel:  entsteht aus der ersten Zeile")
-        self.save.setEnabled(bool(text.strip()))
+        self._ready()
         self.sure = False
         self.cancel.setText("Abbrechen")
+
+    def _ready(self):
+        self.save.setEnabled(bool(self.text.toPlainText().strip()) and (not self.picker or bool(self.picker.repo())))
 
     def _without(self):
         self.media = None
@@ -322,7 +338,8 @@ class NoteWindow(QWidget):
 
     def _save(self):
         if self.save.isEnabled():
-            self.saved.emit(self.media, self.kind(), self.text.toPlainText(), self.project.currentText().strip())
+            self.saved.emit(self.media, self.kind(), self.text.toPlainText(),
+                            self.picker.repo() if self.picker else self.project.currentText().strip())
             self.sure = True
             self.close()
 
@@ -333,6 +350,8 @@ class NoteWindow(QWidget):
             e.ignore()
             return
         super().closeEvent(e)
+        if self.picker:
+            self.picker.stop()
         if self.before and self.isActiveWindow():
             ctypes.windll.user32.SetForegroundWindow(wintypes.HWND(self.before))
 
@@ -367,7 +386,7 @@ class _Row(QFrame):
         badge.setStyleSheet(f"background:{'#3a404c' if task.done else KINDS[task.kind]};color:#101216;border-radius:4px;padding:1px 6px;"
                             "font-size:11px;font-weight:600")
         line.addWidget(badge)
-        line.addWidget(QLabel(task.project, objectName="dim"))
+        line.addWidget(QLabel(task.project + (f"  ·  GitHub #{task.issue.rsplit('/', 1)[-1]}" if task.issue else ""), objectName="dim"))
         line.addStretch()
         words.addLayout(line)
         title = QLabel(objectName="dim" if task.done else "head", wordWrap=True, textFormat=Qt.TextFormat.PlainText)
@@ -375,17 +394,19 @@ class _Row(QFrame):
         words.addWidget(title)
         words.addWidget(QLabel(task.when, objectName="dim"))
         row.addLayout(words, 1)
-        icons = QVBoxLayout()
-        icons.setSpacing(1)
-        for sign, tip, slot in (("\ue8c8", "Für Claude kopieren", lambda: page.copy([task])),
-                                ("\ue8b7", "Ordner zeigen", lambda: ui.show_in_folder(task.media or task.folder / NOTE)),
-                                ("\ue74d", "In den Papierkorb", lambda: page.delete(task))):
+        icons = QGridLayout()
+        icons.setSpacing(3)
+        github = (("\ue8a7", "Issue auf GitHub ansehen", lambda: ui.open_url(task.issue)) if task.issue else
+                  ("\ueccb", "Als GitHub-Issue senden", lambda: page.issue_wanted.emit([task])))
+        for i, (sign, tip, slot) in enumerate((github, ("\ue8c8", "Für Claude kopieren", lambda: page.copy([task])),
+                                               ("\ue8b7", "Ordner zeigen", lambda: ui.show_in_folder(task.media or task.folder / NOTE)),
+                                               ("\ue74d", "In den Papierkorb", lambda: page.delete(task)))):
             b = QPushButton(sign, toolTip=tip)
             b.setStyleSheet("QPushButton{font-family:'Segoe Fluent Icons';font-size:13px;border:none;background:transparent;padding:0;"
                             "color:#8b92a1;border-radius:6px}QPushButton:hover{color:white;background:#2b303b}")
-            b.setFixedSize(26, 22)
+            b.setFixedSize(26, 26)
             b.clicked.connect(lambda _=False, s=slot: s())
-            icons.addWidget(b)
+            icons.addWidget(b, i // 2, i % 2)
         row.addLayout(icons)
 
     def mousePressEvent(self, _):
@@ -396,6 +417,7 @@ class TaskPage(QWidget):
     """Todo-Liste: offene und erledigte Aufgaben."""
 
     new_clicked = Signal()
+    issue_wanted = Signal(list)  # Aufgaben, die zu GitHub sollen
 
     def __init__(self, settings, shortcut):
         """shortcut: liefert den Namen der Taste, die eine Aufgabe schreibt."""
@@ -422,7 +444,12 @@ class TaskPage(QWidget):
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         box.addWidget(self.scroll, 1)
         self.all = QPushButton("Alle offenen für Claude kopieren", objectName="primary", clicked=lambda: self.copy(self._shown()))
-        box.addWidget(self.all)
+        self.github = QPushButton("Alle offenen zu GitHub", clicked=lambda: self.issue_wanted.emit(self._unsent()))
+        both = QHBoxLayout()
+        both.setSpacing(9)
+        both.addWidget(self.all, 1)
+        both.addWidget(self.github, 1)
+        box.addLayout(both)
         self.look = QTimer(self, interval=2000, timeout=self._changed)  # Claude hakt in den Dateien ab
         self.stamp = None
 
@@ -452,12 +479,17 @@ class TaskPage(QWidget):
     def _shown(self):
         return [t for t in self.tasks if t.done == self.done.isChecked()]
 
+    def _unsent(self):
+        """Offene Aufgaben, die noch nicht auf GitHub stehen, die ältesten zuerst."""
+        return [t for t in reversed(self.tasks) if not t.done and not t.issue]
+
     def _fill(self):
         done = sum(t.done for t in self.tasks)
         self.open.setText(f"Offen  {len(self.tasks) - done}")
         self.done.setText(f"Erledigt  {done}")
         shown, place = self._shown(), self.scroll.verticalScrollBar().value()
         self.all.setVisible(bool(shown) and not self.done.isChecked())
+        self.github.setVisible(bool(self._unsent()) and not self.done.isChecked())
         inner = QWidget()
         box = QVBoxLayout(inner)
         box.setContentsMargins(0, 0, 6, 0)
