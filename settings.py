@@ -10,6 +10,7 @@ from PySide6.QtCore import QStandardPaths
 
 from hotkeys import ALT, CTRL
 
+VERSION = "1.0"
 FOLDER = Path(os.environ["APPDATA"]) / "Aufnahmetool"
 FILE = FOLDER / "einstellungen.json"
 
@@ -33,6 +34,9 @@ def load():
         "source": "fenster", "chrome": "bild", "fps": 60,
         "sound": True, "mic_on": True, "beep": True, "snip_beep": True, "frame": True, "auto_compress": True, "mic": "auto",
         "corner": "oben rechts", "toast_place": "unten mitte", "toast_seconds": 15, "tray_hint": True, "start_hidden": True,
+        "menu_kind": "overlay",  # overlay, fenster oder beides
+        "deck_sizes": {},  # selbst gezogene Größe des Overlays je Seite
+        "window_size": [1240, 860],
         "autostart": None,  # None = noch nicht gefragt
         "video_dir": _shadowplay_folder(), "picture_dir": str(Path(pictures) / "Aufnahmetool"),
         "task_dir": str(Path(movies) / "Aufgaben"),

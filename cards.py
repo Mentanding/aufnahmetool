@@ -367,6 +367,79 @@ class SpotPicker(QWidget):
             _box(p, (20, 5, 120, 53), "#5f7ea8", 1, RED, 2)
 
 
+MENUS = {"overlay": ("Overlay", "Liegt über allem, bis du es schließt."),
+         "fenster": ("Fenster", "Ein normales Fenster, frei verschiebbar."),
+         "beides": ("Beides", "Taste: Overlay. Doppelklick aufs Symbol: Fenster.")}
+
+
+class _Menu(QAbstractButton):
+    """Eine Art, das Menü zu zeigen."""
+
+    def __init__(self, kind, parent):
+        super().__init__(parent, checkable=True, cursor=Qt.CursorShape.PointingHandCursor)
+        self.kind = kind
+        self.setAccessibleName("Menü als " + MENUS[kind][0])
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.scale(self.width() / 50, self.height() / 62)
+        on = self.isChecked()
+        p.setOpacity(1 if on or self.underMouse() else 0.55)
+        clip = QPainterPath()
+        clip.addRoundedRect(QRectF(1, 1, 48, 44), 4, 4)
+        p.setClipPath(clip)
+        sky = QLinearGradient(0, 0, 50, 44)
+        sky.setColorAt(0, QColor("#24344f" if self.kind == "fenster" else "#1b2d63"))
+        sky.setColorAt(1, QColor("#416799" if self.kind == "fenster" else "#6b2530"))
+        p.fillRect(QRectF(0, 0, 50, 46), sky)
+        if self.kind != "overlay":
+            x, y = (8, 8) if self.kind == "fenster" else (4, 5)
+            _box(p, (x, y, 33, 27), "#1b1f28", 2, "#8a96ab", 0.8)
+            _box(p, (x, y, 33, 6), "#cfd7e4", 2)
+            _box(p, (x + 28, y + 2, 2.5, 2.5), RED, 1.2)
+            _box(p, (x + 4, y + 11, 25, 11), "#343b49", 1.5)
+        if self.kind != "fenster":
+            x, y = (8, 9) if self.kind == "overlay" else (14, 17)
+            _box(p, (x, y, 33, 25), "#0d1018", 5, BLUE, 0.8)
+            _box(p, (x + 7, y + 3.5, 19, 4), "#2b7bff", 2)
+            _box(p, (x + 4, y + 11, 25, 10), "#343b49", 2)
+        p.setClipping(False)
+        if on or self.underMouse():
+            _box(p, (1, 1, 48, 44), None, 4, BLUE if on else "#a9bbd6", 1.6)
+        _text(p, (0, 47, 50, 14), MENUS[self.kind][0], 9, "white" if on else "#a9b4c6", on)
+
+
+class MenuPicker(QWidget):
+    """Overlay, Fenster oder beides."""
+
+    chosen = Signal(str)
+
+    def __init__(self, current):
+        super().__init__()
+        self.kind = current
+        group = QButtonGroup(self)
+        self.kinds = [_Menu(kind, self) for kind in MENUS]
+        for b in self.kinds:
+            group.addButton(b)
+            b.setChecked(b.kind == current)
+            b.clicked.connect(lambda _=False, kind=b.kind: self._choose(kind))
+
+    def _choose(self, kind):
+        self.kind = kind
+        self.update()
+        self.chosen.emit(kind)
+
+    def resizeEvent(self, _):
+        s = _scale(self)
+        for i, b in enumerate(self.kinds):
+            b.setGeometry(QRect(round(8 + (2 + i * 53) * s), round(8 + 5 * s), round(50 * s), round(62 * s)))
+
+    def paintEvent(self, _):
+        p = _card(self, "Menü", MENUS[self.kind][1], "#242832", "#15181d")
+        _box(p, (0, 0, W, H), "#20242e", 0)
+
+
 class KeyPicture(QWidget):
     """Kleines Bild vor einem Shortcut."""
 

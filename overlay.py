@@ -1,4 +1,4 @@
-"""Das Menü: ein Overlay über dem ganzen Bildschirm.
+"""Das Menü: ein Overlay über dem ganzen Bildschirm oder ein normales Fenster.
 
 Die Reiter bleiben immer an derselben Stelle in der Mitte. Einstellungen sind schmal, damit die Maus auch auf breiten
 Bildschirmen kurze Wege hat, Videos, Screenshots und das Schneiden gehen in die Breite.
@@ -10,7 +10,7 @@ from html import escape
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QDateTime, QEasingCurve, QPointF, QRectF, QSize, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtCore import QDateTime, QEasingCurve, QEvent, QPointF, QRectF, QSize, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import (QColor, QCursor, QFont, QGuiApplication, QImage, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPen,
                            QPixmap, QPolygonF, QRadialGradient, QShortcut)
 from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QComboBox, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QProgressBar,
@@ -19,12 +19,13 @@ from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QComboBox, QGridLa
 import audio
 import capture
 import ui
-from cards import KeyPicture, SpotPicker, Tile
+from bugs import BugPage
+from cards import KeyPicture, MenuPicker, SpotPicker, Tile
 from hotkeys import label, labels
 from settings import FOLDER, project_of, window_name
 from videoeditor import VideoEditor
 
-RECORD, VIDEOS, CUT, PICTURES, TASKS, SETTINGS = range(6)
+RECORD, VIDEOS, CUT, PICTURES, TASKS, SETTINGS, BUG = range(7)
 PAGES = [("\ue714", "Aufnahme"), ("\ue8b2", "Videos"), ("\ue8c6", "Schneiden"), ("\ue722", "Screenshots"), ("\ue73a", "Aufgaben"), ("\ue713", "Einstellungen")]
 CENTER = Qt.AlignmentFlag.AlignCenter
 NO_BAR = "QScrollBar::handle { background: transparent; }"
@@ -38,6 +39,9 @@ QPushButton:checked, QPushButton#primary { background: qlineargradient(x1:0, y1:
     border-color: transparent; font-weight: 600; }
 QPushButton#primary:hover { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #4a8eff, stop:1 #3bb4ff); }
 QPushButton#flat { background: transparent; border: none; }
+QPushButton#bug { font-family: 'Segoe UI Variable Text', 'Segoe Fluent Icons'; font-size: 12px; color: #ffc46b; padding: 0; border-radius: 15px;
+    background: rgba(255, 170, 60, 26); border: 1px solid rgba(255, 180, 80, 90); }
+QPushButton#bug:hover { color: white; background: rgba(255, 170, 60, 70); }
 QComboBox { background: rgba(255, 255, 255, 14); border: 1px solid rgba(255, 255, 255, 22); padding: 9px 12px; }
 Choice::drop-down { border: none; width: 30px; }
 Choice::down-arrow { image: none; }
@@ -144,8 +148,15 @@ class Tabs(QWidget):
         self.update()
 
     def choose(self, index, animated):
-        self.group.button(index).setChecked(True)
+        """index ohne Reiter: Seite, die nicht in der Leiste steht."""
         self.slide.stop()
+        self.group.setExclusive(False)
+        for i, b in enumerate(self.group.buttons()):
+            b.setChecked(i == index)
+        self.group.setExclusive(True)
+        if index >= len(PAGES):
+            self.update()
+            return
         if animated:
             self.slide.setStartValue(self.at)
             self.slide.setEndValue(float(index))
@@ -160,6 +171,8 @@ class Tabs(QWidget):
         p.setPen(QPen(QColor(255, 255, 255, 26), 1))
         p.setBrush(QColor(0, 0, 0, 90))
         p.drawRoundedRect(r, 26, 26)
+        if self.group.checkedId() < 0:
+            return
         pill = QRectF(5 + self.at * 140, 5, 138, 42)
         p.setPen(Qt.PenStyle.NoPen)
         for grow, alpha in ((4, 26), (2, 40)):
@@ -276,7 +289,7 @@ class LiveView(QWidget):
 
     def __init__(self):
         super().__init__()
-        self.setFixedHeight(326)
+        self.setMinimumHeight(326)
         self.window_shown, self.mode, self.still = None, "alles", None
         self.thumbs, self.parts, self.running = [], [], False
 
@@ -651,19 +664,80 @@ class CutPage(QWidget):
 # ---------------------------------------------------------------- Overlay
 
 class Deck(QWidget):
-    """Die Glasplatte in der Mitte."""
+    """Die Glasplatte in der Mitte. An den Rändern lässt sie sich größer und kleiner ziehen."""
+
+    pulled = Signal(QPointF, int, int)  # Maus im Overlay, waagerecht und senkrecht gezogener Rand (-1, 0, 1)
+    done = Signal()
+    reset = Signal()
+    EDGE = 12
+
+    def __init__(self, parent):
+        super().__init__(parent, mouseTracking=True)
+        self.framed = False  # füllt ein normales Fenster aus
+        self.edge = self.hold = (0, 0)
 
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r = QRectF(self.rect()).adjusted(0.75, 0.75, -0.75, -0.75)
+        r = QRectF(self.rect())
+        if self.framed:
+            p.fillRect(r, QColor("#0e1118"))
+            for x, color in ((0.0, QColor(43, 123, 255, 46)), (1.0, QColor(255, 47, 85, 34))):
+                light = QRadialGradient(r.left() + x * r.width(), r.top() + x * r.height(), r.width() * 0.6)
+                light.setColorAt(0, color)
+                light.setColorAt(1, QColor(0, 0, 0, 0))
+                p.fillRect(r, light)
+            return
+        r.adjust(0.75, 0.75, -0.75, -0.75)
         edge = _slope(r, QColor(70, 150, 255, 150), QColor(255, 255, 255, 34), QColor(255, 80, 100, 150))
-        p.setPen(QPen(edge, 1.5))
+        p.setPen(QPen(edge, 3 if any(self.edge) else 1.5))
         p.setBrush(QColor(12, 15, 23, 214))
         p.drawRoundedRect(r, 30, 30)
+        p.setPen(QPen(QColor(255, 255, 255, 200 if any(self.edge) else 90), 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        for d in (0, 5, 10):  # Griff in der Ecke
+            p.drawLine(QPointF(r.right() - 12 - d, r.bottom() - 9), QPointF(r.right() - 9, r.bottom() - 12 - d))
 
-    def mousePressEvent(self, _):
-        pass  # nur daneben schließt
+    def _find(self, pos):
+        if self.framed:
+            return 0, 0
+        near = lambda v, size, reach: -1 if v < reach else 1 if v > size - reach else 0
+        dx, dy = near(pos.x(), self.width(), self.EDGE), near(pos.y(), self.height(), self.EDGE)
+        if dx or dy:  # in der Nähe einer Ecke gleich beide Richtungen
+            dx, dy = dx or near(pos.x(), self.width(), 30), dy or near(pos.y(), self.height(), 30)
+        return dx, dy
+
+    def _show(self, edge):
+        if edge != self.edge:
+            self.edge = edge
+            dx, dy = edge
+            shape = Qt.CursorShape
+            self.setCursor(shape.ArrowCursor if not dx and not dy else shape.SizeHorCursor if not dy else shape.SizeVerCursor if not dx
+                           else shape.SizeFDiagCursor if dx == dy else shape.SizeBDiagCursor)
+            self.setToolTip("Ziehen: Größe ändern\nDoppelklick: wieder wie vorher" if dx or dy else "")
+            self.update()
+
+    def mouseMoveEvent(self, e):
+        if any(self.hold):
+            self.pulled.emit(self.mapToParent(e.position()), *self.hold)
+        else:
+            self._show(self._find(e.position()))
+
+    def mousePressEvent(self, e):  # hier endet der Klick, nur daneben schließt
+        if e.button() == Qt.MouseButton.LeftButton:
+            self.hold = self._find(e.position())
+
+    def mouseReleaseEvent(self, _):
+        if any(self.hold):
+            self.hold = (0, 0)
+            self.done.emit()
+
+    def mouseDoubleClickEvent(self, e):
+        if any(self._find(e.position())):
+            self.reset.emit()
+
+    def leaveEvent(self, _):
+        if not any(self.hold):
+            self._show((0, 0))
 
 
 class Overlay(QWidget):
@@ -679,9 +753,11 @@ class Overlay(QWidget):
 
     TOP = 22      # Reiter ab Oberkante der Platte
     PAD = 30
+    OVER = Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool | Qt.WindowType.WindowStaysOnTopHint
 
     def __init__(self, settings, keys, account, tasks):
-        super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool | Qt.WindowType.WindowStaysOnTopHint)
+        super().__init__(None, self.OVER)
+        self.framed = False     # gerade ein normales Fenster statt des Overlays
         self.settings, self.keys, self.account, self.tasks = settings, keys, account, tasks
         self.setWindowTitle("Aufnahmetool")
         self.setStyleSheet(STYLE)
@@ -690,12 +766,19 @@ class Overlay(QWidget):
         self.target = None      # Fenster, das gerade aufgenommen würde
         self.page = RECORD
         self.deck = Deck(self)
+        self.deck.pulled.connect(self._pull)
+        self.deck.done.connect(self.settings_changed)
+        self.deck.reset.connect(self._reset_size)
         self.tabs = Tabs()
         self.tabs.setParent(self.deck)
         self.tabs.changed.connect(self.show_page)
         self.shut = QPushButton("\ue711", self.deck, objectName="flat", toolTip="Schließen (Esc)", clicked=self.leave)
         self.shut.setStyleSheet("QPushButton{font-family:'Segoe Fluent Icons';font-size:13px;color:#98a1b3} QPushButton:hover{color:white}")
         self.shut.setFixedSize(36, 36)
+        self.bug = QPushButton("\uebe8   Fehler melden", self, objectName="bug", toolTip="Etwas geht nicht? Sag Bescheid.", clicked=lambda: self.show_page(BUG))
+        self.bug.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.bug.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.bug.setFixedSize(136, 30)
         self.body = QStackedWidget(self.deck)
         self.videos = Gallery([("edit", "\ue70f", "Öffnen und bearbeiten"), ("note", "\ue73a", "Aufgabe schreiben"),
                                ("youtube", "\ue898", "Auf YouTube hochladen"), ("short", "\ue8ea", "Short erstellen"),
@@ -709,7 +792,9 @@ class Overlay(QWidget):
                                 "Noch keine Screenshots. Mach einen, dann erscheint er hier.", "vorschau_bilder", True)
         self.videos.action.connect(self.video_action)
         self.pictures.action.connect(self.picture_action)
-        for page in (self._record_page(), self.videos, self.cut, self.pictures, tasks, self._settings_page()):
+        bugs = BugPage()
+        bugs.sent.connect(self.step_aside)
+        for page in (self._record_page(), self.videos, self.cut, self.pictures, tasks, self._settings_page(), bugs):
             self.body.addWidget(page)
         self._show_keys()
         self.work = QWidget(self.deck)
@@ -722,18 +807,67 @@ class Overlay(QWidget):
         self.fade.valueChanged.connect(self.setWindowOpacity)
         self.fade.finished.connect(lambda: self.leaving and self.hide())
         self.leaving = False
-        QShortcut(QKeySequence("Esc"), self, self.leave)
+        QShortcut(QKeySequence("Esc"), self, lambda: self.framed or self.leave())
         QGuiApplication.instance().applicationStateChanged.connect(self._app_state)
 
     # --- Öffnen und Schließen
 
-    def open(self, window, page=None, recording=False):
-        """window: Fenster, das zuletzt aktiv war."""
+    def _dress(self, framed):
+        """Wechselt zwischen Overlay und Fenster. Der Inhalt bleibt derselbe."""
+        if framed == self.framed:
+            return
+        self._keep_size()
+        self.hide()
+        self.framed = self.deck.framed = framed
+        self.setMinimumSize(1100, 700) if framed else self.setMinimumSize(0, 0)
+        self.setWindowFlags(Qt.WindowType.Window if framed else self.OVER)
+        self.shut.setVisible(not framed)
+        self.bug.setParent(self.deck if framed else self)
+        self.bug.show()
+        if framed:
+            area = (QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()).availableGeometry()
+            size = self._window_size(area)
+            self.resize(size)
+            self.move(area.center().x() - size.width() // 2, area.center().y() - size.height() // 2 - 14)
+            ui.dark_title(self)
+            # Ohne Animation, sonst wäre das verschwindende Fenster noch mit auf dem Bild.
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(wintypes.HWND(int(self.winId())), 3, byref(ctypes.c_int(1)), 4)
+
+    def _window_size(self, area):
+        return QSize(*self.settings["window_size"]).boundedTo(QSize(area.width() - 20, area.height() - 50))
+
+    def _keep_size(self):
+        if self.framed and self.isVisible() and not self.isMaximized() and not self.isMinimized():
+            self.settings["window_size"] = [self.width(), self.height()]
+            self.settings_changed.emit()
+
+    def in_front(self):
+        """Ist das Menü gerade das, was der Nutzer vor sich hat?"""
+        return self.isVisible() and not self.leaving and not self.isMinimized() and (not self.framed or self.isActiveWindow())
+
+    def step_aside(self):
+        """Macht Platz für ein anderes Fenster. Ein normales Fenster stört dabei nicht."""
+        if not self.framed:
+            self.hide()
+
+    def _change_kind(self, kind):
+        self._set("menu_kind", kind)
+        framed = kind == "fenster"
+        if kind != "beides" and framed != self.framed:  # gleich zeigen, wie es aussieht
+            self._dress(framed)
+            QTimer.singleShot(80, lambda: self.open(self.target, framed=framed))
+
+    def open(self, window, page=None, recording=False, framed=False):
+        """window: Fenster, das zuletzt aktiv war. framed: als normales Fenster statt als Overlay."""
         if page is not None:
             self.page = page
         self.target = window
+        self._dress(framed)
         if self.isVisible() and not self.leaving:
             self.show_page(self.page)
+            if framed:
+                self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
+                ui.bring_front(self)
             return
         self.leaving = False
         ctypes.windll.user32.GetForegroundWindow.restype = wintypes.HWND
@@ -747,8 +881,19 @@ class Overlay(QWidget):
                 shot.fill(QColor("#1a2233"))
             shot.setDevicePixelRatio(1)
             self.live.still = shot.scaled(800, 800, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-            self.back = _backdrop(shot, area.width(), area.height(), screen.devicePixelRatio())
-            self.setGeometry(area)
+            self.back = None
+            if not framed:
+                self.back = _backdrop(shot, area.width(), area.height(), screen.devicePixelRatio())
+                self.setGeometry(area)
+        if framed:
+            self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
+            self.setWindowOpacity(1.0)
+            if not self.isMaximized():
+                self.resize(self._window_size(self.screen().availableGeometry()))  # Windows zieht beim Wechsel sonst den Rahmen ab
+            self.show_page(self.page, animated=False)
+            ui.bring_front(self)
+            self.refresh_mics()
+            return
         self.setWindowOpacity(0.0)
         self.show_page(self.page, animated=False)
         ui.bring_front(self)
@@ -761,6 +906,10 @@ class Overlay(QWidget):
         """Ausblenden und das vorige Fenster wieder nach vorn holen."""
         if self.leaving or not self.isVisible():
             return
+        if self.framed:
+            self._keep_size()
+            self.hide()
+            return
         self.leaving = True
         self.live.clear()
         self._return_focus()
@@ -768,6 +917,9 @@ class Overlay(QWidget):
 
     def vanish(self):
         """Sofort weg, damit es nicht im Bild ist."""
+        if self.framed:
+            self.showMinimized()
+            return
         self._return_focus()
         self.fade.stop()
         self.hide()
@@ -785,19 +937,38 @@ class Overlay(QWidget):
     def _app_state(self, state):
         """Wechselt der Nutzer zu einem anderen Programm, macht das Menü Platz."""
         if state == Qt.ApplicationState.ApplicationInactive:
-            QTimer.singleShot(150, lambda: self.isVisible() and capture.foreground_window() and self.leave())
+            QTimer.singleShot(150, lambda: self.isVisible() and not self.framed and capture.foreground_window() and self.leave())
 
     def hideEvent(self, e):
         super().hideEvent(e)
         self.live.clear()
         self.mic_timer.stop()
+        if self.page == BUG:
+            self.page = RECORD
+
+    def closeEvent(self, e):
+        e.ignore()  # das Programm läuft neben der Uhr weiter
+        self.leave()
+
+    def changeEvent(self, e):
+        super().changeEvent(e)
+        if e.type() == QEvent.Type.ActivationChange and self.framed and self.isActiveWindow():
+            QTimer.singleShot(0, self._look)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if self.framed:
+            self._fit(self.width(), self.height())
+            self._stretch(self.size())
+            QTimer.singleShot(0, self.live.place)
 
     def showEvent(self, e):
         super().showEvent(e)
         self.mic_timer.start()
 
     def mousePressEvent(self, _):
-        self.leave()
+        if not self.framed:
+            self.leave()
 
     def paintEvent(self, _):
         if self.back:
@@ -805,20 +976,65 @@ class Overlay(QWidget):
 
     # --- Seiten
 
+    def _room(self):
+        """Größte Platte, die auf den Bildschirm passt. Unten bleibt Platz für „Fehler melden“."""
+        return self.width() - 60, self.height() - 88
+
     def _wanted(self, page):
-        """Größe der Platte für eine Seite."""
-        w, h = self.width() - 60, self.height() - 60
-        if page in (VIDEOS, CUT, PICTURES):  # das Video zum Schneiden darf bis unten reichen
-            return min(w, max(1100, min(1860, round(self.width() * 0.72)))), self.height() - self._top() - 30 if page == CUT else min(h, 900)
-        return min(w, {RECORD: 1110, TASKS: 1080, SETTINGS: 1180}[page]), min(h, 676 if page == RECORD else 900)
+        """Größe der Platte für eine Seite: selbst gezogen, sonst die übliche."""
+        w, h = self._room()
+        if str(page) in self.settings["deck_sizes"]:
+            wide, high = self.settings["deck_sizes"][str(page)]
+        elif page == CUT:  # zum Schneiden zählt jeder Zentimeter
+            wide, high = max(1100, round(h * 1.85)), h
+        elif page in (VIDEOS, PICTURES):
+            wide, high = max(1100, min(1860, round(self.width() * 0.72))), 900
+        else:
+            wide, high = {RECORD: (1110, 676), TASKS: (1080, 900), SETTINGS: (1180, 900), BUG: (1080, 676)}[page]
+        return min(w, wide), min(h, high)
+
+    def _pull(self, mouse, dx, dy):
+        """Rand gezogen: Die Platte wächst nach beiden Seiten und bleibt in der Mitte."""
+        page = self.body.currentWidget()
+        hint = (page.widget() if isinstance(page, QScrollArea) else page).minimumSizeHint()
+        w, h = self.deck.width(), self.deck.height()
+        if dx:
+            w = 2 * abs(mouse.x() - self.width() / 2)
+        if dy:
+            top = self._top(0)  # bis hierher wächst sie nur nach unten, danach in beide Richtungen
+            y = mouse.y() if dy > 0 else self.height() - mouse.y()
+            h = y - top if dy > 0 and y < self.height() - top else 2 * y - self.height()
+        least = max(980, hint.width() + 2 * self.PAD + 12), 560 if isinstance(page, QScrollArea) else max(560, hint.height() + self._above() + self.PAD)
+        size = [round(min(room, max(low, v))) for room, low, v in zip(self._room(), least, (w, h))]
+        self.settings["deck_sizes"][str(self.page)] = size
+        self.grow.stop()
+        self._fit(*size)
+        self._stretch(QSize(*size))
+        QTimer.singleShot(0, self.live.place)
+
+    def _reset_size(self):
+        self.settings["deck_sizes"].pop(str(self.page), None)
+        self.settings_changed.emit()
+        self.show_page(self.page)
+
+    def _above(self):
+        return self.TOP + self.tabs.height() + 22
+
+    def _fit(self, w, h):
+        """Inhalt an die Platte anpassen. Ein großes Fenster zieht Knöpfe und Kacheln nicht endlos auseinander."""
+        wide = w - 2 * self.PAD
+        if self.framed:
+            wide = min(wide, {RECORD: 1300, TASKS: 1400, SETTINGS: 1240, BUG: 1100}.get(self.page, wide))
+        self.body.setFixedSize(wide, h - self._above() - self.PAD)
 
     def show_page(self, page, animated=True):
         self.page = page
         self.tabs.choose(page, animated)
         self.live.clear()
-        w, h = self._wanted(page)
+        animated = animated and not self.framed
+        w, h = (self.width(), self.height()) if self.framed else self._wanted(page)
         self.body.setCurrentIndex(page)
-        self.body.setFixedSize(w - 2 * self.PAD, h - self.TOP - self.tabs.height() - 22 - self.PAD)
+        self._fit(w, h)
         self.grow.stop()
         if animated:
             self.grow.setStartValue(QSize(self.deck.size()))
@@ -834,15 +1050,21 @@ class Overlay(QWidget):
             QTimer.singleShot(280 if animated else 0, self.cut.start)
         self.body.currentWidget().setFocus()
 
-    def _top(self):
-        return max(30, (self.height() - 900) // 2)
+    def _top(self, height):
+        """Oberkante. Übliche Größen beginnen alle gleich hoch, damit die Reiter beim Wechseln stehen bleiben."""
+        return max(0 if self.framed else 44, (self.height() - max(height, 900)) // 2)
 
     def _stretch(self, size):
-        """Platte auf Zwischengröße. Oben und in der Mitte bleibt alles, wo es ist."""
-        self.deck.setGeometry((self.width() - size.width()) // 2, self._top(), size.width(), size.height())
-        self.tabs.move((size.width() - self.tabs.width()) // 2, self.TOP)
+        """Platte auf Zwischengröße, immer in der Mitte."""
+        self.deck.setGeometry((self.width() - size.width()) // 2, 0 if self.framed else self._top(size.height()), size.width(), size.height())
+        if self.framed:
+            self.bug.move(size.width() - self.bug.width() - self.PAD, self.TOP + 11)
+        else:
+            self.bug.move(self.width() - self.bug.width() - 14, self.height() - self.bug.height() - 7)
+        middle = (size.width() - self.tabs.width()) // 2
+        self.tabs.move(min(middle, max(self.PAD, self.bug.x() - self.tabs.width() - 20)) if self.framed else middle, self.TOP)
         self.shut.move(self.tabs.x() + self.tabs.width() + 10, self.TOP + 8)
-        self.body.move((size.width() - self.body.width()) // 2, self.TOP + self.tabs.height() + 22)
+        self.body.move((size.width() - self.body.width()) // 2, self._above())
         self._place_work()
 
     def _place_work(self):
@@ -875,7 +1097,7 @@ class Overlay(QWidget):
         left = QVBoxLayout()
         left.setSpacing(12)
         self.live = LiveView()
-        left.addWidget(self.live)
+        left.addWidget(self.live, 1)
         self.active = QLabel(objectName="dim", alignment=CENTER)
         left.addWidget(self.active)
         self.record = RecordButton()
@@ -988,6 +1210,9 @@ class Overlay(QWidget):
     def update_state(self, running, busy, seconds, active):
         """Knöpfe und Anzeige an den Zustand der Aufnahme anpassen."""
         s = self.settings
+        if self.framed and active and (not self.target or active.hwnd != self.target.hwnd):  # das Fenster bleibt offen, das Ziel wechselt
+            self.target = active
+            self._look()
         whole = s["source"] == "bildschirm"
         text = "Wird gespeichert …" if busy else f"Stoppen   {ui.clock(seconds)}" if running else "Aufnahme starten"
         self.record.setEnabled(not busy)
@@ -1115,7 +1340,8 @@ class Overlay(QWidget):
         self.two = tile("two_keys", "Zwei Shortcuts", "Einer fürs Fenster, einer für den ganzen Bildschirm.")
         self.hint = tile("tray_hint", "Hinweis zeigen", "Beim Start siehst du kurz, wo das Symbol sitzt.")
         self.autostart = tile("autostart", "Mit Windows starten", "Nach dem Hochfahren sofort da, als Symbol neben der Uhr.")
-        cards = [picker("corner", "Aufnahme-Anzeige", "Klick an, wo sie beim Aufnehmen sitzt. Im Video fehlt sie.", ui.CORNERS),
+        cards = [MenuPicker(self.settings["menu_kind"]),
+                 picker("corner", "Aufnahme-Anzeige", "Klick an, wo sie beim Aufnehmen sitzt. Im Video fehlt sie.", ui.CORNERS),
                  picker("toast_place", "Meldungen", "Klick an, wo sie erscheinen.", ui.TOAST_PLACES),
                  tile("frame", "Roter Rahmen", "Zeigt dir, was aufgenommen wird. Im Video ist er nicht."),
                  self.two, tile("replace_snipping", "Statt Windows", "Diese Tasten öffnen unseren Screenshot statt dem von Windows."),
@@ -1123,6 +1349,7 @@ class Overlay(QWidget):
                  tile("beep", "Aufnahme-Ton", "Bei Start und Ende. Im Video hört man ihn nicht."),
                  tile("snip_beep", "Screenshot-Ton", "Kurzer Ton, sobald das Bild gemacht ist."), self.autostart,
                  tile("start_hidden", "Still starten", "Nur das Symbol neben der Uhr, das Menü bleibt zu."), self.hint]
+        cards[0].chosen.connect(self._change_kind)
         grid = QGridLayout()
         grid.setSpacing(9)
         for i, card in enumerate(cards):

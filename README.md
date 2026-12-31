@@ -1,6 +1,6 @@
 # Aufnahmetool
 
-Bildschirm aufnehmen, Screenshots und Videos bearbeiten, verkleinern, Shorts bauen und auf YouTube hochladen. Alles in einem kleinen Programm für Windows, das unauffällig neben der Uhr läuft. **Alt+Z** legt das Menü über den Bildschirm.
+Bildschirm aufnehmen, Screenshots und Videos bearbeiten, verkleinern, Shorts bauen und auf YouTube hochladen. Alles in einem kleinen Programm für Windows, das unauffällig neben der Uhr läuft. **Alt+Z** legt das Menü über den Bildschirm, oder du nimmst ein normales Fenster.
 
 *English: a small Windows screen recorder and snipping tool in the spirit of ShadowPlay. The interface and this documentation are in German. Requires an NVIDIA graphics card.*
 
@@ -10,7 +10,7 @@ Die Bilder zeigen die echte Oberfläche mit Beispielinhalten.
 
 ## Inhalt
 
-[Voraussetzungen](#voraussetzungen) · [Installation](#installation) · [Shortcuts](#shortcuts) · [Menü](#menü) · [Aufnehmen](#aufnehmen) · [Screenshots](#screenshots) · [Aufgaben](#aufgaben) · [Bild bearbeiten](#bild-bearbeiten) · [Videos bearbeiten](#videos-bearbeiten) · [Videos verkleinern](#videos-verkleinern) · [Short erstellen](#short-erstellen) · [YouTube](#auf-youtube-hochladen) · [Einstellungen](#einstellungen) · [Datenschutz](#datenschutz) · [Technik](#so-funktioniert-es) · [Grenzen](#bekannte-grenzen)
+[Voraussetzungen](#voraussetzungen) · [Installation](#installation) · [Shortcuts](#shortcuts) · [Menü](#menü) · [Aufnehmen](#aufnehmen) · [Screenshots](#screenshots) · [Aufgaben](#aufgaben) · [Bild bearbeiten](#bild-bearbeiten) · [Videos bearbeiten](#videos-bearbeiten) · [Videos verkleinern](#videos-verkleinern) · [Short erstellen](#short-erstellen) · [YouTube](#auf-youtube-hochladen) · [Einstellungen](#einstellungen) · [Fehler melden](#fehler-melden) · [Datenschutz](#datenschutz) · [Technik](#so-funktioniert-es) · [Grenzen](#bekannte-grenzen)
 
 ## Voraussetzungen
 
@@ -59,7 +59,19 @@ Wer nur einen Shortcut für beides will, schaltet „Zwei Shortcuts“ aus. Dann
 
 **Alt+Z** öffnet das Menü über allem, was gerade läuft, noch einmal Alt+Z schließt es. Esc oder ein Klick daneben geht auch, danach ist das vorige Fenster wieder vorn. Ein Doppelklick auf das Symbol neben der Uhr öffnet dasselbe Menü.
 
-Es liegt immer in der Mitte, damit die Wege auf breiten Bildschirmen kurz bleiben. Nur Videos, Schneiden und Screenshots nutzen mehr Breite. Startest du von hier eine Aufnahme oder einen Screenshot, verschwindet es vorher.
+Es liegt immer in der Mitte, damit die Wege auf breiten Bildschirmen kurz bleiben. Videos und Screenshots nutzen mehr Breite, Schneiden auch die volle Höhe. Startest du von hier eine Aufnahme oder einen Screenshot, verschwindet es vorher.
+
+**Größe ändern:** am Rand oder an einer Ecke ziehen. Das Menü wächst nach beiden Seiten und bleibt in der Mitte. Jede Seite merkt sich ihre Größe, ein Doppelklick auf den Rand stellt die übliche wieder her.
+
+**Lieber ein normales Fenster?** In den Einstellungen unter „Menü“ hast du die Wahl:
+
+| Auswahl | Alt+Z | Doppelklick aufs Symbol |
+|---|---|---|
+| Overlay | Overlay | Overlay |
+| Fenster | Fenster | Fenster |
+| Beides | Overlay | Fenster |
+
+<img src="docs/bilder/fenster.png" width="640" alt="Das Menü als normales Fenster">
 
 <img src="docs/bilder/videos.png" width="800" alt="Seite Videos">
 
@@ -222,6 +234,7 @@ Jede Einstellung zeigt ein Bild, was sie bewirkt. Liegt die Maus darauf, spielt 
 
 <img src="docs/bilder/einstellungen.png" width="720" alt="Seite Einstellungen">
 
+- Menü als Overlay, als Fenster oder beides
 - Shortcuts, und ob das Snipping-Tool von Windows ersetzt wird. Öffnet es sich doch einmal, etwa bei ausgelastetem PC, schließt das Programm es und zeigt die eigene Auswahl
 - Ecke für die Aufnahme-Anzeige, roter Rahmen
 - Töne bei Start und Ende der Aufnahme und beim Screenshot
@@ -241,9 +254,18 @@ Beim allerersten Start geht das Menü von selbst auf. Danach startet das Program
 
 <img src="docs/bilder/hinweis-symbol.png" width="370" alt="Hinweis auf das Symbol neben der Uhr">
 
+## Fehler melden
+
+Etwas geht nicht? Im Overlay sitzt „Fehler melden“ unten rechts in der Ecke, im Fenster oben neben den Reitern. Schreib auf, was passiert ist, und klick auf „Auf GitHub melden“. Der Browser öffnet eine fertig ausgefüllte Meldung, die du nur noch abschickst. „Noch nie gemacht? So geht’s“ zeigt jeden Schritt als Bild.
+
+<img src="docs/bilder/fehler-melden.png" width="700" alt="Seite Fehler melden mit Anleitung">
+
+Ohne das Programm geht es [hier](https://github.com/Mentanding/aufnahmetool/issues/new). Du brauchst ein kostenloses GitHub-Konto. Meldungen kann jeder lesen, also nichts Privates hineinschreiben.
+
 ## Datenschutz
 
 - Keine Werbung, keine Statistik, kein eigener Server. Ins Internet geht das Programm nur für YouTube, und nur wenn du dich anmeldest oder hochlädst.
+- „Fehler melden“ öffnet GitHub im Browser. Eingetragen sind nur dein Text und die Versionen von Programm und Windows. Abgeschickt wird erst, wenn du es dort tust.
 - Dein Google-Passwort gibst du im Browser bei Google ein, das Programm sieht es nie.
 - Den Zugang zu YouTube verschlüsselt Windows für dein Benutzerkonto. Er liegt mit den Einstellungen unter `%APPDATA%\Aufnahmetool`, nicht im Projektordner. „Abmelden“ widerruft ihn bei Google.
 - Für die Shortcuts liest das Programm Tastendrücke mit, vergleicht sie aber nur mit den eingestellten Kombinationen und speichert sie nicht.
@@ -254,6 +276,7 @@ Beim allerersten Start geht das Menü von selbst auf. Danach startet das Program
 |---|---|
 | `main.py` | Ablauf, Symbol neben der Uhr, verbindet alles |
 | `overlay.py` | das Menü mit allen Seiten |
+| `bugs.py` | Seite „Fehler melden“ |
 | `ui.py` | Meldungen, Dialoge, Bedienteile |
 | `capture.py` | Aufnahme und Erkennung der Chrome-Bereiche |
 | `audio.py` | Computer-Ton und Mikro |

@@ -111,14 +111,14 @@ class App(QObject):
         self.icons = [ui.app_icon(), ui.app_icon("#ff2d3c", 26), ui.app_icon("#5c1a20", 26)]
         self.tray = QSystemTrayIcon(self.icons[0], toolTip=NAME)
         menu = QMenu()
-        menu.addAction("Öffnen", lambda: self.show_window())
+        menu.addAction("Öffnen", lambda: self.show_window(tray=True))
         self.tray_record = menu.addAction("Aufnahme starten", lambda: self.toggle(self.active))
         menu.addAction("Screenshot", self.snipper.start)
         menu.addSeparator()
         menu.addAction("Beenden", self.quit)
         self.menu = menu
         self.tray.setContextMenu(menu)
-        self.tray.activated.connect(lambda why: why == QSystemTrayIcon.ActivationReason.DoubleClick and self.show_window())
+        self.tray.activated.connect(lambda why: why == QSystemTrayIcon.ActivationReason.DoubleClick and self.show_window(tray=True))
         self.tray.show()
 
         self.tray_hint = None
@@ -213,8 +213,11 @@ class App(QObject):
 
     def _hotkey(self, name):
         if name == "menu":
-            self.window.leave() if self.window.isVisible() and not self.window.leaving else self.show_window()
-        elif name in ("record", "screen") and self.window.isVisible():  # erst das Menü weg, dann aufnehmen
+            if self.window.in_front() and self.window.framed == (self.settings["menu_kind"] == "fenster"):
+                self.window.leave()
+            else:
+                self.show_window()
+        elif name in ("record", "screen") and self.window.in_front():  # erst das Menü weg, dann aufnehmen
             self._without_menu(lambda: self.toggle(self.active, "bildschirm" if name == "screen" else
                                                    "fenster" if self.settings["two_keys"] else None))
         elif name == "record":
@@ -392,7 +395,7 @@ class App(QObject):
             except (RuntimeError, KeyError, ValueError) as e:
                 self._error(name, str(e))
         elif action == "folder":
-            self.window.hide()
+            self.window.step_aside()
             ui.show_in_folder(path)
         elif action == "note":
             self.write_task(Path(path))
@@ -449,7 +452,7 @@ class App(QObject):
 
     def _open(self, dialog, on_accept):
         """Zeigt einen Dialog, ohne den Rest zu sperren: Screenshots, Meldungen und Aufnahme gehen weiter."""
-        self.window.hide()
+        self.window.step_aside()
         dialog.setStyleSheet(ui.STYLE + (ui.UPLOAD_STYLE if isinstance(dialog, ui.UploadDialog) else ""))
         ui.dark_title(dialog)
         self.dialogs.add(dialog)
@@ -570,7 +573,7 @@ class App(QObject):
         elif action == "note":
             self.write_task(path)
         elif action == "folder":
-            self.window.hide()
+            self.window.step_aside()
             ui.show_in_folder(path)
         elif action == "delete":
             self._delete_picture(path)
@@ -580,7 +583,7 @@ class App(QObject):
                                   "Einfügen mit Strg+V" if copied else "Ein anderes Programm blockiert die Zwischenablage.", image)
 
     def edit(self, path):
-        self.window.hide()
+        self.window.step_aside()
         for editor in self.editors:
             if editor.path == Path(path):
                 ui.bring_front(editor)
@@ -658,10 +661,14 @@ class App(QObject):
 
     # --- Programm
 
-    def show_window(self, page=None):
-        """Öffnet das Overlay, auf Wunsch gleich auf einer bestimmten Seite."""
+    def show_window(self, page=None, tray=False):
+        """Öffnet das Menü, auf Wunsch gleich auf einer bestimmten Seite. tray: über das Symbol, nicht über die Taste."""
         self._tick()
-        self.window.open(self.recorder.target if self.recorder else self.active, page, bool(self.recorder))
+        kind = self.settings["menu_kind"]
+        framed = kind == "fenster" or kind == "beides" and tray
+        if page is not None and self.window.isVisible() and not self.window.leaving:
+            framed = self.window.framed  # nur die Seite wechseln
+        self.window.open(self.recorder.target if self.recorder else self.active, page, bool(self.recorder), framed)
         self._tick()
 
     def _without_menu(self, action):
@@ -715,10 +722,10 @@ def main():
 
     first = not store.FILE.exists()  # allererster Start: App() legt die Datei an
     tool_app = App()
-    server.newConnection.connect(lambda: (server.nextPendingConnection().close(), tool_app.show_window()))
+    server.newConnection.connect(lambda: (server.nextPendingConnection().close(), tool_app.show_window(tray=True)))
     if "--hintergrund" not in sys.argv:
         if first or not tool_app.settings["start_hidden"]:
-            tool_app.show_window()
+            tool_app.show_window(tray=True)
         QTimer.singleShot(900, lambda: (tool_app._show_tray_hint("Das Aufnahmetool läuft"), tool_app.ask_autostart()))
     return app.exec()
 
